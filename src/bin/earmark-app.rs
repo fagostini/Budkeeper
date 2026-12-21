@@ -12,7 +12,7 @@ use earmark::presets::Presets;
 use futures::StreamExt;
 use gtk::glib;
 
-const APP_ID: &str = "org.earmark.Earmark";
+const APP_ID: &str = "io.github.fagostini.Earmark";
 /// Dragging a slider sends one change once it rests this long.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 

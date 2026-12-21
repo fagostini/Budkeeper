@@ -1,0 +1,44 @@
+# Earmark
+
+Control Sennheiser headphones from Linux: battery, noise cancelling,
+transparency, wind noise reduction and equalizer, without a phone.
+
+There is a window, a tray icon and a command line (`earmark --help`).
+Bind `earmark cycle` to a keyboard shortcut to switch noise modes.
+
+## Supported headphones
+
+| Model | Status |
+|---|---|
+| MOMENTUM Sport | Tested, firmware 3.18.51 |
+| MOMENTUM 4, ACCENTUM, ACCENTUM Plus | Same protocol, untested. Reports welcome |
+
+Settings are confirmed by reading them back from the headphones.
+
+## Install
+
+Needs Rust, BlueZ and the GTK 4.14, libadwaita 1.5 and D-Bus development
+files. On Ubuntu 24.04 and Linux Mint 22:
+
+    sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev
+    ./install.sh
+
+This installs for the current user and starts Earmark at login. Run it again
+to update. GNOME needs an extension to show tray icons.
+
+## Use of AI
+
+Nearly all of the code, documentation, icon and store metadata was written by
+an AI coding agent (Claude, by Anthropic), directed and tested on real
+headphones by the maintainer.
+
+## Credits
+
+Protocol facts come from the public notes of
+[sennheiser-control](https://github.com/xndbogdan/sennheiser-control),
+[sennheiser-desktop-client](https://github.com/Oein/sennheiser-desktop-client),
+[momentum](https://github.com/seg6/momentum) and
+[android-momentum-4-widget](https://github.com/Picazsoo/android-momentum-4-widget).
+No code was copied from them.
+
+Not affiliated with or endorsed by Sennheiser. Licensed under GPL-3.0-or-later.

@@ -1,6 +1,7 @@
 //! Background service: keeps the headphones' control channel open and shares it
 //! between the tray icon and D-Bus clients such as the command line.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -15,8 +16,8 @@ use zbus::object_server::SignalEmitter;
 
 use crate::gaia::{Client, Status};
 
-pub const BUS_NAME: &str = "org.earmark.Daemon1";
-const PATH: &str = "/org/earmark/Daemon1";
+pub const BUS_NAME: &str = "io.github.fagostini.Earmark.Daemon1";
+const OBJECT_PATH: &str = "/io/github/fagostini/Earmark/Daemon1";
 /// Catches missed notifications and battery levels that were unknown at first.
 const REFRESH: Duration = Duration::from_secs(60);
 // ponytail: polls for headphones; switch to BlueZ connection events if 5 s feels slow.
@@ -58,10 +59,10 @@ impl Api {
 }
 
 #[zbus::interface(
-    name = "org.earmark.Daemon1",
+    name = "io.github.fagostini.Earmark.Daemon1",
     proxy(
-        default_service = "org.earmark.Daemon1",
-        default_path = "/org/earmark/Daemon1",
+        default_service = "io.github.fagostini.Earmark.Daemon1",
+        default_path = "/io/github/fagostini/Earmark/Daemon1",
         gen_blocking = false
     )
 )]
@@ -326,24 +327,35 @@ pub async fn run(session: &Session) -> Result<()> {
         state,
     };
     let bus = zbus::connection::Builder::session()?
-        .serve_at(PATH, api)?
+        .serve_at(OBJECT_PATH, api)?
         .name(BUS_NAME)?
         .build()
         .await
         .context("cannot start the service; is it already running?")?;
-    let emitter = SignalEmitter::new(&bus, PATH)?;
+    let emitter = SignalEmitter::new(&bus, OBJECT_PATH)?;
     let tray = Tray {
         requests: requests_tx,
         status: None,
     }
     // At login the desktop's tray may start after us.
     .assume_sni_available(true)
+    // Flatpak doesn't let apps own the tray's usual bus name; desktops accept icons without it.
+    .disable_dbus_name(Path::new("/.flatpak-info").exists())
     .spawn()
-    .await
-    .context("cannot create the tray icon")?;
+    .await;
+    // The window and command line work without a tray.
+    let tray = match tray {
+        Ok(tray) => Some(tray),
+        Err(e) => {
+            eprintln!("no tray icon: {e}");
+            None
+        }
+    };
     let mut publish = async |status: Option<Status>| {
         state_tx.send_replace(status.clone());
-        tray.update(|tray| tray.status = status.clone()).await;
+        if let Some(tray) = &tray {
+            tray.update(|tray| tray.status = status.clone()).await;
+        }
         if let Err(e) = Api::changed(&emitter, status.into_iter().collect()).await {
             eprintln!("cannot announce a change: {e}");
         }

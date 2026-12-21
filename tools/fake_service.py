@@ -9,7 +9,7 @@ deleting the desktop's own socket, and the others avoid waiting for portals.
 """
 from gi.repository import Gio, GLib
 
-NAME, PATH = "org.earmark.Daemon1", "/org/earmark/Daemon1"
+NAME, PATH = "io.github.fagostini.Earmark.Daemon1", "/io/github/fagostini/Earmark/Daemon1"
 DEVICES = "a(ssaybybbybad(dd))"
 XML = f"""<node><interface name="{NAME}">
 <method name="Devices"><arg direction="out" type="{DEVICES}"/></method>

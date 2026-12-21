@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Control wireless headphones from Linux"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/fagostini/Earmark"
 default-run = "earmark"
 
 [dependencies]

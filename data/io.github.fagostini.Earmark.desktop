@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Earmark
+Comment=Headphone battery, noise control and equalizer
+Exec=earmark-app
+Icon=io.github.fagostini.Earmark
+Categories=AudioVideo;Audio;
+Keywords=headphones;earbuds;bluetooth;ANC;Sennheiser;
