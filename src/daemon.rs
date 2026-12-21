@@ -27,6 +27,8 @@ const TRANSPARENCY_STEPS: [u8; 5] = [0, 25, 50, 75, 100];
 enum Change {
     Anc(bool),
     Transparency(u8),
+    Adaptive(bool),
+    Wind(u8),
     Eq(Vec<f32>),
 }
 
@@ -75,6 +77,15 @@ impl Api {
 
     async fn set_transparency(&self, level: u8) -> fdo::Result<()> {
         self.send(Change::Transparency(level)).await
+    }
+
+    async fn set_adaptive(&self, on: bool) -> fdo::Result<()> {
+        self.send(Change::Adaptive(on)).await
+    }
+
+    /// 0 off, 1 max, 2 automatic where the model has it.
+    async fn set_wind(&self, value: u8) -> fdo::Result<()> {
+        self.send(Change::Wind(value)).await
     }
 
     /// One gain in dB per band, lowest band first.
@@ -168,6 +179,18 @@ impl ksni::Tray for Tray {
                 })
                 .collect(),
         };
+        let wind = RadioGroup {
+            selected: s.wind.into(),
+            select: Box::new(|tray: &mut Self, i| tray.send(Change::Wind(i as u8))),
+            options: s
+                .wind_labels()
+                .iter()
+                .map(|text| RadioItem {
+                    label: (*text).into(),
+                    ..Default::default()
+                })
+                .collect(),
+        };
         vec![
             label(s.model.clone()),
             label(format!("Battery {}", s.battery_text())),
@@ -183,9 +206,26 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Adaptive".into(),
+                checked: s.adaptive,
+                activate: Box::new(|tray: &mut Self| {
+                    if let Some(on) = tray.status.as_ref().map(|s| s.adaptive) {
+                        tray.send(Change::Adaptive(!on));
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
             SubMenu {
                 label: format!("Transparency ({}%)", s.transparency),
                 submenu: vec![levels.into()],
+                ..Default::default()
+            }
+            .into(),
+            SubMenu {
+                label: "Anti-wind".into(),
+                submenu: vec![wind.into()],
                 ..Default::default()
             }
             .into(),
@@ -224,6 +264,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 let result = match &change {
                     Change::Anc(on) => client.set_anc(*on).await,
                     Change::Transparency(level) => client.set_transparency(*level).await,
+                    Change::Adaptive(on) => client.set_adaptive(*on).await,
+                    Change::Wind(value) => client.set_wind(*value).await,
                     Change::Eq(gains) => client.set_eq(gains).await,
                 };
                 let failed = result.is_err();
@@ -233,7 +275,17 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                     // Confirmed by read-back, so no need to wait for a slow full read.
                     match change {
                         Change::Anc(on) => status.anc = on,
-                        Change::Transparency(level) => status.transparency = level,
+                        Change::Transparency(level) => {
+                            status.transparency = level;
+                            status.adaptive &= level == 0;
+                        }
+                        Change::Adaptive(on) => {
+                            status.adaptive = on;
+                            if on {
+                                status.transparency = 0;
+                            }
+                        }
+                        Change::Wind(value) => status.wind = value,
                         Change::Eq(gains) => status.eq = gains,
                     }
                     publish(Some(status.clone())).await;
@@ -351,6 +403,7 @@ mod tests {
                         vec![]
                     }
                     0x1A05 => vec![*anc.lock().unwrap()],
+                    0x1A01 => vec![1, 0, 3, 0],
                     0x1000 => vec![0, 0xC4, 0x3C],
                     _ => vec![0],
                 };

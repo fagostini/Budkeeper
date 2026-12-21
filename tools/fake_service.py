@@ -10,19 +10,22 @@ deleting the desktop's own socket, and the others avoid waiting for portals.
 from gi.repository import Gio, GLib
 
 NAME, PATH = "org.earmark.Daemon1", "/org/earmark/Daemon1"
-DEVICES = "a(ssaybyad(dd))"
+DEVICES = "a(ssaybybybad(dd))"
 XML = f"""<node><interface name="{NAME}">
 <method name="Devices"><arg direction="out" type="{DEVICES}"/></method>
 <method name="SetAnc"><arg direction="in" type="b"/></method>
 <method name="SetTransparency"><arg direction="in" type="y"/></method>
+<method name="SetAdaptive"><arg direction="in" type="b"/></method>
+<method name="SetWind"><arg direction="in" type="y"/></method>
 <method name="SetEq"><arg direction="in" type="ad"/></method>
 <signal name="Changed"><arg type="{DEVICES}"/></signal>
 </interface></node>"""
-state = {"SetAnc": False, "SetTransparency": 40, "SetEq": [2.0, 0.0, -10.0]}
+state = {"SetAnc": False, "SetTransparency": 40, "SetAdaptive": False, "SetWind": 2}
+eq = [2.0, 0.0, -10.0]
 
 
 def devices():
-    device = ("Simulated <Headset>", "1.0", [55], *state.values(), (-10.0, 10.0))
+    device = ("Simulated <Headset>", "1.0", [55], *state.values(), True, eq, (-10.0, 10.0))
     return GLib.Variant(f"({DEVICES})", ([device],))
 
 
@@ -33,7 +36,10 @@ def call(bus, _sender, _path, _iface, method, args, invocation):
     print(method, value, flush=True)
     if method == "SetTransparency" and value == 100:
         return invocation.return_dbus_error(f"{NAME}.Error", "simulated failure")
-    state[method] = value
+    if method == "SetEq":
+        eq[:] = value
+    else:
+        state[method] = value
     bus.emit_signal(None, PATH, NAME, "Changed", devices())
     invocation.return_value(None)
 

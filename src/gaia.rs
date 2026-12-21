@@ -25,10 +25,16 @@ const SET_EQ_BAND: u16 = 0x1001;
 const GET_EQ_BAND: u16 = 0x1002;
 const GET_FIRMWARE: u16 = 0x1201;
 const GET_MODEL: u16 = 0x1206;
+/// Payload of both: pairs of sub-mode and value.
+const SET_SUB_MODE: u16 = 0x1A00;
+const GET_SUB_MODES: u16 = 0x1A01;
 const SET_TRANSPARENCY: u16 = 0x1A02;
 const GET_TRANSPARENCY: u16 = 0x1A03;
 const SET_ANC: u16 = 0x1A04;
 const GET_ANC: u16 = 0x1A05;
+
+const SUB_MODE_WIND: u8 = 1;
+const SUB_MODE_ADAPTIVE: u8 = 3;
 
 /// Features to watch: battery, user EQ, noise control.
 const WATCHED_FEATURES: [u8; 3] = [3, 8, 13];
@@ -86,6 +92,12 @@ pub struct Status {
     pub battery: Vec<u8>,
     pub anc: bool,
     pub transparency: u8,
+    /// Adjusts noise cancelling to the surroundings. The headphones hold transparency at 0 meanwhile.
+    pub adaptive: bool,
+    /// Wind noise reduction, as an index into `wind_labels`.
+    pub wind: u8,
+    /// Whether the model has automatic wind reduction, besides off and on.
+    pub wind_auto: bool,
     /// Gain in dB per band, lowest band first.
     pub eq: Vec<f32>,
     /// Lowest and highest gain in dB.
@@ -93,6 +105,14 @@ pub struct Status {
 }
 
 impl Status {
+    pub fn wind_labels(&self) -> &'static [&'static str] {
+        if self.wind_auto {
+            &["Off", "Max", "Auto"]
+        } else {
+            &["Off", "On"]
+        }
+    }
+
     pub fn battery_text(&self) -> String {
         let format = |level: &u8| match level {
             0..=100 => format!("{level}%"),
@@ -202,8 +222,54 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         self.get_byte(GET_TRANSPARENCY, &[]).await
     }
 
+    async fn sub_mode(&mut self, mode: u8) -> Result<u8> {
+        let pairs = self.request(GET_SUB_MODES, &[]).await?;
+        let (pairs, _) = pairs.as_chunks::<2>();
+        let value = pairs
+            .iter()
+            .find(|[m, _]| *m == mode)
+            .map(|[_, value]| *value);
+        value.with_context(|| format!("headphones have no noise sub-mode {mode}"))
+    }
+
+    async fn set_sub_mode(&mut self, mode: u8, value: u8) -> Result<()> {
+        self.request(SET_SUB_MODE, &[mode, value]).await?;
+        let now = self.sub_mode(mode).await?;
+        ensure!(now == value, "noise sub-mode {mode} is {now}, not {value}");
+        Ok(())
+    }
+
+    pub async fn set_adaptive(&mut self, on: bool) -> Result<()> {
+        self.set_sub_mode(SUB_MODE_ADAPTIVE, on.into()).await
+    }
+
+    /// 0 off, 1 max, 2 automatic. The headphones store any value, so check it here.
+    pub async fn set_wind(&mut self, value: u8) -> Result<()> {
+        let max = if has_wind_auto(&self.model().await?) {
+            2
+        } else {
+            1
+        };
+        ensure!(
+            value <= max,
+            "these headphones don't have that wind setting"
+        );
+        self.set_sub_mode(SUB_MODE_WIND, value).await
+    }
+
+    async fn model(&mut self) -> Result<String> {
+        let model = self.request(GET_MODEL, &[]).await?;
+        Ok(String::from_utf8_lossy(&model)
+            .trim_end_matches('\0')
+            .to_owned())
+    }
+
     pub async fn set_transparency(&mut self, level: u8) -> Result<()> {
         ensure!(level <= 100, "transparency must be 0 to 100");
+        // With adaptive on, the headphones accept a level but ignore it.
+        if level > 0 && self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0 {
+            self.set_adaptive(false).await?;
+        }
         self.request(SET_TRANSPARENCY, &[level]).await?;
         let now = self.transparency().await?;
         ensure!(
@@ -274,13 +340,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     pub async fn status(&mut self) -> Result<Status> {
         // Cleared first, so a change during the reads below triggers another read.
         self.changed = false;
-        let model = self.request(GET_MODEL, &[]).await?;
+        let model = self.model().await?;
         let firmware = self.request(GET_FIRMWARE, &[]).await?;
         let (eq, eq_range) = self.eq().await?;
         Ok(Status {
-            model: String::from_utf8_lossy(&model)
-                .trim_end_matches('\0')
-                .to_owned(),
+            wind_auto: has_wind_auto(&model),
+            model,
             firmware: firmware
                 .as_chunks::<2>()
                 .0
@@ -291,6 +356,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             battery: self.request(GET_BATTERY, &[]).await?,
             anc: self.anc().await?,
             transparency: self.transparency().await?,
+            adaptive: self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0,
+            wind: self.sub_mode(SUB_MODE_WIND).await?,
             eq,
             eq_range,
         })
@@ -302,6 +369,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         }
         Ok(())
     }
+}
+
+/// Sennheiser's app offers the Momentum Sport only off and on ("Outdoor").
+fn has_wind_auto(model: &str) -> bool {
+    !model.starts_with("MSPORT")
 }
 
 fn is_notification(frame: &Frame) -> bool {
@@ -377,6 +449,12 @@ mod tests {
             (encode(GET_ANC, &[]), reply(GET_ANC, &[1])),
             (encode(GET_TRANSPARENCY, &[]), reply(GET_TRANSPARENCY, &[0])),
         ];
+        for _ in 0..2 {
+            script.push((
+                encode(GET_SUB_MODES, &[]),
+                reply(GET_SUB_MODES, &[1, 0, 2, 0, 3, 0]),
+            ));
+        }
         let mut eq = vec![(
             encode(GET_EQ_CONFIG, &[]),
             reply(GET_EQ_CONFIG, &[5, 0xC4, 0x3C, 0, 0]),
@@ -391,6 +469,9 @@ mod tests {
             battery: vec![255, 80, 100],
             anc: true,
             transparency: 0,
+            adaptive: false,
+            wind: 0,
+            wind_auto: false,
             eq: vec![0.0; 5],
             eq_range: (-6.0, 6.0),
         };
@@ -422,6 +503,42 @@ mod tests {
         let rejected = vec![(encode(SET_ANC, &[0]), encode(SET_ANC | ERROR, &[5]))];
         let error = fake(rejected).set_anc(false).await.unwrap_err();
         assert!(error.to_string().contains("rejected"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn transparency_turns_adaptive_off_and_wind_is_limited_by_model() {
+        let modes = |wind, adaptive| {
+            let pairs = [1, wind, 2, 0, 3, adaptive];
+            (encode(GET_SUB_MODES, &[]), reply(GET_SUB_MODES, &pairs))
+        };
+        let script = vec![
+            modes(0, 1),
+            (encode(SET_SUB_MODE, &[3, 0]), reply(SET_SUB_MODE, &[])),
+            modes(0, 0),
+            (
+                encode(SET_TRANSPARENCY, &[40]),
+                reply(SET_TRANSPARENCY, &[]),
+            ),
+            (
+                encode(GET_TRANSPARENCY, &[]),
+                reply(GET_TRANSPARENCY, &[40]),
+            ),
+        ];
+        fake(script).set_transparency(40).await.unwrap();
+
+        let model = |name: &[u8]| (encode(GET_MODEL, &[]), reply(GET_MODEL, name));
+        assert!(
+            fake(vec![model(b"MSPORT1 Graphite\0")])
+                .set_wind(2)
+                .await
+                .is_err()
+        );
+        let auto = vec![
+            model(b"M4AEBT Black\0"),
+            (encode(SET_SUB_MODE, &[1, 2]), reply(SET_SUB_MODE, &[])),
+            modes(2, 0),
+        ];
+        fake(auto).set_wind(2).await.unwrap();
     }
 
     #[tokio::test]

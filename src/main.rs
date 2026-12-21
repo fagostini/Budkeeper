@@ -26,6 +26,10 @@ enum Command {
         #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
         level: u8,
     },
+    /// Turn adaptive noise cancelling on or off. On resets transparency to 0
+    Adaptive { state: Switch },
+    /// Set wind noise reduction
+    Wind { value: Wind },
     /// Set the EQ: one gain in dB per band, lowest band first
     Eq {
         #[arg(required = true, allow_negative_numbers = true)]
@@ -67,6 +71,15 @@ fn print(s: &Status) {
     println!("Battery           {}", s.battery_text());
     println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
     println!("Transparency      {}", s.transparency);
+    println!(
+        "Adaptive          {}",
+        if s.adaptive { "on" } else { "off" }
+    );
+    let wind = s
+        .wind_labels()
+        .get(usize::from(s.wind))
+        .unwrap_or(&"unknown");
+    println!("Anti-wind         {}", wind.to_lowercase());
     println!("EQ (dB)           {}", eq.join("  "));
 }
 
@@ -83,6 +96,15 @@ async fn running_daemon() -> Option<ApiProxy<'static>> {
     } else {
         None
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Wind {
+    Off,
+    /// The only setting besides off on some models, such as the Momentum Sport
+    #[value(alias = "on")]
+    Max,
+    Auto,
 }
 
 /// The headphones, reached through the service or, when it isn't running, directly.
@@ -115,6 +137,20 @@ impl Headphones {
         match self {
             Self::Service(s) => Ok(s.set_transparency(level).await?),
             Self::Direct(link) => link.client.set_transparency(level).await,
+        }
+    }
+
+    async fn set_adaptive(&mut self, on: bool) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_adaptive(on).await?),
+            Self::Direct(link) => link.client.set_adaptive(on).await,
+        }
+    }
+
+    async fn set_wind(&mut self, value: u8) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_wind(value).await?),
+            Self::Direct(link) => link.client.set_wind(value).await,
         }
     }
 
@@ -218,6 +254,8 @@ async fn main() -> Result<()> {
         Command::Status => print(&headphones.status().await?),
         Command::Anc { state } => headphones.set_anc(state == Switch::On).await?,
         Command::Transparency { level } => headphones.set_transparency(level).await?,
+        Command::Adaptive { state } => headphones.set_adaptive(state == Switch::On).await?,
+        Command::Wind { value } => headphones.set_wind(value as u8).await?,
         Command::Eq { gains } => headphones.set_eq(gains).await?,
         Command::Cycle => headphones.cycle().await?,
         Command::Preset(command) => headphones.preset(command).await?,

@@ -20,6 +20,8 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 enum Control {
     Anc,
     Transparency,
+    Adaptive,
+    Wind,
     Eq,
 }
 
@@ -32,7 +34,7 @@ struct Ui {
     /// Edits not finished yet. Meanwhile `show` waits, or it would fight the user's drag.
     edits: Cell<u32>,
     /// Latest edit per control; older ones are dropped.
-    latest: [Cell<u32>; 3],
+    latest: [Cell<u32>; 5],
 
     toasts: adw::ToastOverlay,
     stack: gtk::Stack,
@@ -41,6 +43,9 @@ struct Ui {
     battery: gtk::Label,
     anc: adw::SwitchRow,
     transparency: gtk::Scale,
+    adaptive: adw::SwitchRow,
+    wind: adw::ComboRow,
+    wind_labels: Cell<&'static [&'static str]>,
     eq_group: adw::PreferencesGroup,
     /// "Custom", then the saved presets in `preset_names`.
     preset: adw::ComboRow,
@@ -86,8 +91,15 @@ impl Ui {
         let noise = adw::PreferencesGroup::builder()
             .title("Noise control")
             .build();
+        let adaptive = adw::SwitchRow::builder()
+            .title("Adaptive")
+            .subtitle("Turns transparency off")
+            .build();
+        let wind = adw::ComboRow::builder().title("Anti-wind").build();
         noise.add(&anc);
+        noise.add(&adaptive);
         noise.add(&transparency_row);
+        noise.add(&wind);
 
         let reset = gtk::Button::builder()
             .label("Reset")
@@ -151,6 +163,9 @@ impl Ui {
             battery,
             anc,
             transparency,
+            adaptive,
+            wind,
+            wind_labels: Cell::default(),
             eq_group,
             preset,
             preset_names: RefCell::default(),
@@ -170,6 +185,10 @@ impl Ui {
         ui.anc.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Transparency);
         ui.transparency.connect_value_changed(move |_| edit());
+        let edit = on_edit(Control::Adaptive);
+        ui.adaptive.connect_active_notify(move |_| edit());
+        let edit = on_edit(Control::Wind);
+        ui.wind.connect_selected_notify(move |_| edit());
         let weak = Rc::downgrade(&ui);
         reset.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
@@ -349,7 +368,7 @@ impl Ui {
         let this = latest.get();
         self.edits.set(self.edits.get() + 1);
         glib::spawn_future_local(async move {
-            if !matches!(control, Control::Anc) {
+            if matches!(control, Control::Transparency | Control::Eq) {
                 glib::timeout_future(DEBOUNCE).await;
             }
             if ui.latest[control as usize].get() == this {
@@ -359,6 +378,8 @@ impl Ui {
                         let level = ui.transparency.value().round() as u8;
                         ui.service.set_transparency(level).await
                     }
+                    Control::Adaptive => ui.service.set_adaptive(ui.adaptive.is_active()).await,
+                    Control::Wind => ui.service.set_wind(ui.wind.selected() as u8).await,
                     Control::Eq => ui.service.set_eq(ui.gains()).await,
                 };
                 if let Err(e) = result {
@@ -412,6 +433,13 @@ impl Ui {
         self.battery.set_label(&s.battery_text());
         self.anc.set_active(s.anc);
         self.transparency.set_value(s.transparency.into());
+        self.adaptive.set_active(s.adaptive);
+        let labels = s.wind_labels();
+        if self.wind_labels.get() != labels {
+            self.wind.set_model(Some(&gtk::StringList::new(labels)));
+            self.wind_labels.set(labels);
+        }
+        self.wind.set_selected(s.wind.into());
         self.show_eq(s);
         self.show_presets(s);
         self.stack.set_visible_child_name("device");
