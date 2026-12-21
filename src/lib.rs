@@ -2,6 +2,7 @@
 
 pub mod daemon;
 pub mod gaia;
+pub mod presets;
 
 use std::pin::pin;
 use std::time::Duration;

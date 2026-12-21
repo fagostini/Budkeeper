@@ -8,6 +8,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use earmark::daemon::ApiProxy;
 use earmark::gaia::Status;
+use earmark::presets::Presets;
 use futures::StreamExt;
 use gtk::glib;
 
@@ -41,6 +42,10 @@ struct Ui {
     anc: adw::SwitchRow,
     transparency: gtk::Scale,
     eq_group: adw::PreferencesGroup,
+    /// "Custom", then the saved presets in `preset_names`.
+    preset: adw::ComboRow,
+    preset_names: RefCell<Vec<String>>,
+    delete_preset: gtk::Button,
     eq: RefCell<Vec<(adw::ActionRow, gtk::Scale)>>,
     eq_range: Cell<(f32, f32)>,
 }
@@ -95,6 +100,21 @@ impl Ui {
             .header_suffix(&reset)
             .build();
 
+        let icon_button = |icon: &str, tooltip: &str| {
+            gtk::Button::builder()
+                .icon_name(icon)
+                .tooltip_text(tooltip)
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build()
+        };
+        let save_preset = icon_button("document-save-symbolic", "Save as preset");
+        let delete_preset = icon_button("user-trash-symbolic", "Delete preset");
+        let preset = adw::ComboRow::builder().title("Preset").build();
+        preset.add_suffix(&save_preset);
+        preset.add_suffix(&delete_preset);
+        eq_group.add(&preset);
+
         let page = adw::PreferencesPage::new();
         page.add(&device);
         page.add(&noise);
@@ -114,7 +134,7 @@ impl Ui {
             .application(app)
             .title("Earmark")
             .default_width(460)
-            .default_height(800)
+            .default_height(860)
             .content(&layout)
             .build();
 
@@ -132,6 +152,9 @@ impl Ui {
             anc,
             transparency,
             eq_group,
+            preset,
+            preset_names: RefCell::default(),
+            delete_preset,
             eq: RefCell::default(),
             eq_range: Cell::default(),
         });
@@ -156,7 +179,163 @@ impl Ui {
                     .for_each(|(_, scale)| scale.set_value(0.0));
             }
         });
+        let on_event = |action: fn(&Rc<Self>)| {
+            let ui = Rc::downgrade(&ui);
+            move || {
+                if let Some(ui) = ui.upgrade() {
+                    action(&ui);
+                }
+            }
+        };
+        let pick = on_event(Self::pick_preset);
+        ui.preset.connect_selected_notify(move |_| pick());
+        let save = on_event(Self::ask_preset_name);
+        save_preset.connect_clicked(move |_| save());
+        let delete = on_event(Self::delete_preset);
+        ui.delete_preset.connect_clicked(move |_| delete());
         (ui, window)
+    }
+
+    fn model(&self) -> Option<String> {
+        let state = self.state.borrow();
+        Some(state.as_ref().ok()?.first()?.model.clone())
+    }
+
+    /// Gains as the sliders show them.
+    fn gains(&self) -> Vec<f32> {
+        let gain = |(_, s): &(_, gtk::Scale)| (s.value() * 10.0).round() as f32 / 10.0;
+        self.eq.borrow().iter().map(gain).collect()
+    }
+
+    fn selected_preset(&self) -> Option<String> {
+        let i = (self.preset.selected() as usize).checked_sub(1)?;
+        self.preset_names.borrow().get(i).cloned()
+    }
+
+    fn change_presets(self: &Rc<Self>, change: impl FnOnce(&mut Presets) -> anyhow::Result<()>) {
+        if let Err(e) = Presets::load().and_then(|mut presets| change(&mut presets)) {
+            eprintln!("presets not changed: {e:#}");
+            self.toasts
+                .add_toast(adw::Toast::new("Couldn't change the presets"));
+        }
+        self.show();
+    }
+
+    /// Moves the sliders, which sends the change.
+    fn pick_preset(self: &Rc<Self>) {
+        if self.showing.get() {
+            return;
+        }
+        let gains = self
+            .selected_preset()
+            .zip(self.model())
+            .and_then(|(name, model)| Presets::load().ok()?.get(&model, &name));
+        match gains {
+            Some(gains) if gains.len() == self.eq.borrow().len() => {
+                for ((_, scale), gain) in self.eq.borrow().iter().zip(gains) {
+                    scale.set_value(gain.into());
+                }
+            }
+            Some(_) => {
+                self.toasts.add_toast(adw::Toast::new(
+                    "This preset has a different number of bands",
+                ));
+                self.show();
+            }
+            None => self.show(),
+        }
+    }
+
+    fn ask_preset_name(self: &Rc<Self>) {
+        let Some(model) = self.model() else { return };
+        let gains = self.gains();
+        let name = gtk::Entry::builder().activates_default(true).build();
+        name.update_property(&[gtk::accessible::Property::Label("Preset name")]);
+        name.set_text(&self.selected_preset().unwrap_or_default());
+        let dialog = adw::AlertDialog::builder()
+            .heading("Save preset")
+            .body("A preset with the same name is replaced.")
+            .extra_child(&name)
+            .default_response("save")
+            .close_response("cancel")
+            .build();
+        dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        let check = |name: &gtk::Entry, dialog: &adw::AlertDialog| {
+            dialog.set_response_enabled("save", !name.text().trim().is_empty());
+        };
+        check(&name, &dialog);
+        let weak = dialog.downgrade();
+        name.connect_changed(move |name| {
+            if let Some(dialog) = weak.upgrade() {
+                check(name, &dialog);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        let entry = name.clone();
+        dialog.connect_response(Some("save"), move |_, _| {
+            if let Some(ui) = ui.upgrade() {
+                ui.change_presets(|presets| presets.save(&model, &entry.text(), &gains));
+            }
+        });
+        dialog.present(Some(&self.toasts));
+        name.grab_focus();
+    }
+
+    fn delete_preset(self: &Rc<Self>) {
+        let Some((name, model)) = self.selected_preset().zip(self.model()) else {
+            return;
+        };
+        let gains = Presets::load()
+            .ok()
+            .and_then(|presets| presets.get(&model, &name));
+        self.change_presets(|presets| presets.delete(&model, &name));
+        let Some(gains) = gains else { return };
+        let toast = adw::Toast::builder()
+            .title("Preset deleted")
+            .button_label("Undo")
+            .build();
+        let ui = Rc::downgrade(self);
+        toast.connect_button_clicked(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                ui.change_presets(|presets| presets.save(&model, &name, &gains));
+            }
+        });
+        self.toasts.add_toast(toast);
+    }
+
+    fn show_presets(&self, s: &Status) {
+        // Read each time: the command line may have changed them.
+        let presets = Presets::load();
+        self.preset.set_sensitive(presets.is_ok());
+        let presets = match presets {
+            Ok(presets) => {
+                self.preset.set_subtitle("");
+                presets
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                self.preset.set_subtitle("Can't read the presets file");
+                return;
+            }
+        };
+        let before = self.selected_preset();
+        let names = presets.names(&s.model);
+        if self.preset.model().is_none() || *self.preset_names.borrow() != names {
+            let items = gtk::StringList::new(&["Custom"]);
+            names.iter().for_each(|name| items.append(name));
+            self.preset.set_model(Some(&items));
+        }
+        // Two presets can be equal; keep the one the user picked.
+        let matches = |name: &String| presets.matches(&s.model, name, &s.eq);
+        let current = before
+            .filter(matches)
+            .or_else(|| names.iter().find(|n| matches(n)).cloned());
+        let selected = names.iter().position(|name| Some(name) == current.as_ref());
+        self.preset
+            .set_selected(selected.map_or(0, |i| i as u32 + 1));
+        self.delete_preset.set_sensitive(selected.is_some());
+        *self.preset_names.borrow_mut() = names;
     }
 
     /// Sends the control's current value to the headphones.
@@ -180,12 +359,7 @@ impl Ui {
                         let level = ui.transparency.value().round() as u8;
                         ui.service.set_transparency(level).await
                     }
-                    Control::Eq => {
-                        let gain =
-                            |(_, s): &(_, gtk::Scale)| (s.value() * 10.0).round() as f32 / 10.0;
-                        let gains = ui.eq.borrow().iter().map(gain).collect();
-                        ui.service.set_eq(gains).await
-                    }
+                    Control::Eq => ui.service.set_eq(ui.gains()).await,
                 };
                 if let Err(e) = result {
                     eprintln!("change failed: {e}");
@@ -239,6 +413,7 @@ impl Ui {
         self.anc.set_active(s.anc);
         self.transparency.set_value(s.transparency.into());
         self.show_eq(s);
+        self.show_presets(s);
         self.stack.set_visible_child_name("device");
         self.showing.set(false);
     }

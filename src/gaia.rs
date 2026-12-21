@@ -106,6 +106,25 @@ impl Status {
     }
 }
 
+/// What the hotkey cycles through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoiseMode {
+    Cancelling,
+    Transparency,
+    Off,
+}
+
+impl Status {
+    /// Any transparency level from 50 counts as transparency mode.
+    pub fn next_noise_mode(&self) -> NoiseMode {
+        match (self.anc, self.transparency) {
+            (false, _) => NoiseMode::Cancelling,
+            (true, 0..50) => NoiseMode::Transparency,
+            (true, _) => NoiseMode::Off,
+        }
+    }
+}
+
 /// One request at a time over any byte stream, so tests can use an in-memory one.
 pub struct Client<S> {
     stream: S,
@@ -377,6 +396,18 @@ mod tests {
         };
         assert_eq!(fake(script).status().await.unwrap(), expected);
         assert_eq!(expected.battery_text(), "unknown  80%  100%");
+
+        let next = |anc, transparency| {
+            let status = Status {
+                anc,
+                transparency,
+                ..expected.clone()
+            };
+            status.next_noise_mode()
+        };
+        assert_eq!(next(true, 0), NoiseMode::Transparency);
+        assert_eq!(next(true, 100), NoiseMode::Off);
+        assert_eq!(next(false, 100), NoiseMode::Cancelling);
     }
 
     #[tokio::test]

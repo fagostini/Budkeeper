@@ -374,6 +374,7 @@ dependencies = [
  "libadwaita",
  "serde",
  "tokio",
+ "toml",
  "zbus",
 ]
 

@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, bail};
 use bluer::Session;
 use clap::{Parser, Subcommand, ValueEnum};
+use earmark::Link;
 use earmark::daemon::{self, ApiProxy};
-use earmark::gaia::Status;
+use earmark::gaia::{NoiseMode, Status};
+use earmark::presets::Presets;
 use futures::StreamExt;
 
 /// Control Sennheiser headphones from Linux.
@@ -29,10 +31,27 @@ enum Command {
         #[arg(required = true, allow_negative_numbers = true)]
         gains: Vec<f32>,
     },
+    /// Switch to the next noise mode: cancelling, transparency, off. Made for a keyboard shortcut
+    Cycle,
+    /// Save and apply named EQ settings
+    #[command(subcommand)]
+    Preset(PresetCommand),
     /// Print changes as they happen, until Ctrl-C
     Watch,
     /// Run in the background with a tray icon
     Daemon,
+}
+
+#[derive(Subcommand)]
+enum PresetCommand {
+    /// List presets for the connected headphones; * marks the current one
+    List,
+    /// Save the current EQ, replacing a preset with the same name
+    Save { name: String },
+    /// Apply a preset
+    Apply { name: String },
+    /// Delete a preset
+    Delete { name: String },
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -66,63 +85,143 @@ async fn running_daemon() -> Option<ApiProxy<'static>> {
     }
 }
 
-async fn through_daemon(daemon: &ApiProxy<'_>, command: Command) -> Result<()> {
-    match command {
-        Command::Status => match &daemon.devices().await?[..] {
-            [] => bail!("no headphones connected"),
-            devices => devices.iter().for_each(print),
-        },
-        Command::Anc { state } => daemon.set_anc(state == Switch::On).await?,
-        Command::Transparency { level } => daemon.set_transparency(level).await?,
-        Command::Eq { gains } => daemon.set_eq(gains).await?,
-        Command::Watch => {
-            let mut changes = daemon.receive_changed().await?;
-            daemon.devices().await?.iter().for_each(print);
-            while let Some(change) = changes.next().await {
-                println!();
-                match &change.args()?.devices[..] {
-                    [] => println!("Disconnected"),
-                    devices => devices.iter().for_each(print),
+/// The headphones, reached through the service or, when it isn't running, directly.
+enum Headphones {
+    Service(ApiProxy<'static>),
+    Direct(Box<Link>),
+}
+
+impl Headphones {
+    async fn status(&mut self) -> Result<Status> {
+        match self {
+            Self::Service(s) => s
+                .devices()
+                .await?
+                .into_iter()
+                .next()
+                .context("no headphones connected"),
+            Self::Direct(link) => link.client.status().await,
+        }
+    }
+
+    async fn set_anc(&mut self, on: bool) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_anc(on).await?),
+            Self::Direct(link) => link.client.set_anc(on).await,
+        }
+    }
+
+    async fn set_transparency(&mut self, level: u8) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_transparency(level).await?),
+            Self::Direct(link) => link.client.set_transparency(level).await,
+        }
+    }
+
+    async fn set_eq(&mut self, gains: Vec<f32>) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_eq(gains).await?),
+            Self::Direct(link) => link.client.set_eq(&gains).await,
+        }
+    }
+
+    async fn cycle(&mut self) -> Result<()> {
+        let mode = self.status().await?.next_noise_mode();
+        match mode {
+            NoiseMode::Cancelling => {
+                self.set_transparency(0).await?;
+                self.set_anc(true).await?;
+            }
+            NoiseMode::Transparency => self.set_transparency(100).await?,
+            NoiseMode::Off => self.set_anc(false).await?,
+        }
+        println!("{mode:?}");
+        Ok(())
+    }
+
+    async fn preset(&mut self, command: PresetCommand) -> Result<()> {
+        let Status { model, eq, .. } = self.status().await?;
+        let mut presets = Presets::load()?;
+        match command {
+            PresetCommand::List => {
+                for name in presets.names(&model) {
+                    let mark = if presets.matches(&model, &name, &eq) {
+                        '*'
+                    } else {
+                        ' '
+                    };
+                    println!("{mark} {name}");
+                }
+            }
+            PresetCommand::Save { name } => presets.save(&model, &name, &eq)?,
+            PresetCommand::Apply { name } => {
+                let gains = presets.get(&model, &name);
+                self.set_eq(gains.with_context(|| format!("no preset named {name:?}"))?)
+                    .await?;
+            }
+            PresetCommand::Delete { name } => presets.delete(&model, &name)?,
+        }
+        Ok(())
+    }
+
+    async fn watch(self) -> Result<()> {
+        match self {
+            Self::Service(service) => {
+                let mut changes = service.receive_changed().await?;
+                service.devices().await?.iter().for_each(print);
+                while let Some(change) = changes.next().await {
+                    println!();
+                    match &change.args()?.devices[..] {
+                        [] => println!("Disconnected"),
+                        devices => devices.iter().for_each(print),
+                    }
+                }
+                Ok(())
+            }
+            Self::Direct(mut link) => {
+                link.client.subscribe().await?;
+                let mut last = None;
+                loop {
+                    let status = link.client.status().await?;
+                    if last.as_ref() != Some(&status) {
+                        print(&status);
+                        println!();
+                        last = Some(status);
+                    }
+                    link.client.wait_for_change().await?;
                 }
             }
         }
-        Command::Daemon => bail!("the service is already running"),
     }
-    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let command = Cli::parse().command;
-    if let Some(daemon) = running_daemon().await {
-        return through_daemon(&daemon, command).await;
+    let service = running_daemon().await;
+    if matches!(command, Command::Daemon) && service.is_some() {
+        bail!("the service is already running");
     }
-    let session = Session::new()
-        .await
-        .context("cannot reach the Bluetooth service")?;
-    if let Command::Daemon = command {
-        return daemon::run(&session).await;
-    }
-    let mut link = earmark::connect(&session).await?;
-    let client = &mut link.client;
-    match command {
-        Command::Status => print(&client.status().await?),
-        Command::Anc { state } => client.set_anc(state == Switch::On).await?,
-        Command::Transparency { level } => client.set_transparency(level).await?,
-        Command::Eq { gains } => client.set_eq(&gains).await?,
-        Command::Watch => {
-            client.subscribe().await?;
-            let mut last = None;
-            loop {
-                let status = client.status().await?;
-                if last.as_ref() != Some(&status) {
-                    print(&status);
-                    println!();
-                    last = Some(status);
-                }
-                client.wait_for_change().await?;
+    let mut headphones = match service {
+        Some(service) => Headphones::Service(service),
+        None => {
+            let session = Session::new()
+                .await
+                .context("cannot reach the Bluetooth service")?;
+            if matches!(command, Command::Daemon) {
+                return daemon::run(&session).await;
             }
+            Headphones::Direct(Box::new(earmark::connect(&session).await?))
         }
+    };
+    match command {
+        Command::Status => print(&headphones.status().await?),
+        Command::Anc { state } => headphones.set_anc(state == Switch::On).await?,
+        Command::Transparency { level } => headphones.set_transparency(level).await?,
+        Command::Eq { gains } => headphones.set_eq(gains).await?,
+        Command::Cycle => headphones.cycle().await?,
+        Command::Preset(command) => headphones.preset(command).await?,
+        Command::Watch => headphones.watch().await?,
         Command::Daemon => unreachable!("handled above"),
     }
     Ok(())
