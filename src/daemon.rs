@@ -208,6 +208,7 @@ impl ksni::Tray for Tray {
             .into(),
             CheckmarkItem {
                 label: "Adaptive".into(),
+                visible: s.has_adaptive,
                 checked: s.adaptive,
                 activate: Box::new(|tray: &mut Self| {
                     if let Some(on) = tray.status.as_ref().map(|s| s.adaptive) {

@@ -26,7 +26,7 @@ enum Command {
         #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
         level: u8,
     },
-    /// Turn adaptive noise cancelling on or off. On resets transparency to 0
+    /// Turn adaptive noise cancelling on or off, where supported. On resets transparency to 0
     Adaptive { state: Switch },
     /// Set wind noise reduction
     Wind { value: Wind },
@@ -71,10 +71,12 @@ fn print(s: &Status) {
     println!("Battery           {}", s.battery_text());
     println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
     println!("Transparency      {}", s.transparency);
-    println!(
-        "Adaptive          {}",
-        if s.adaptive { "on" } else { "off" }
-    );
+    if s.has_adaptive {
+        println!(
+            "Adaptive          {}",
+            if s.adaptive { "on" } else { "off" }
+        );
+    }
     let wind = s
         .wind_labels()
         .get(usize::from(s.wind))

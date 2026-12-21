@@ -94,6 +94,8 @@ pub struct Status {
     pub transparency: u8,
     /// Adjusts noise cancelling to the surroundings. The headphones hold transparency at 0 meanwhile.
     pub adaptive: bool,
+    /// Whether adaptive does anything on this model.
+    pub has_adaptive: bool,
     /// Wind noise reduction, as an index into `wind_labels`.
     pub wind: u8,
     /// Whether the model has automatic wind reduction, besides off and on.
@@ -240,15 +242,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     }
 
     pub async fn set_adaptive(&mut self, on: bool) -> Result<()> {
+        ensure!(
+            !on || !is_momentum_sport(&self.model().await?),
+            "these headphones don't have adaptive noise cancelling"
+        );
         self.set_sub_mode(SUB_MODE_ADAPTIVE, on.into()).await
     }
 
     /// 0 off, 1 max, 2 automatic. The headphones store any value, so check it here.
     pub async fn set_wind(&mut self, value: u8) -> Result<()> {
-        let max = if has_wind_auto(&self.model().await?) {
-            2
-        } else {
+        let max = if is_momentum_sport(&self.model().await?) {
             1
+        } else {
+            2
         };
         ensure!(
             value <= max,
@@ -344,7 +350,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         let firmware = self.request(GET_FIRMWARE, &[]).await?;
         let (eq, eq_range) = self.eq().await?;
         Ok(Status {
-            wind_auto: has_wind_auto(&model),
+            has_adaptive: !is_momentum_sport(&model),
+            wind_auto: !is_momentum_sport(&model),
             model,
             firmware: firmware
                 .as_chunks::<2>()
@@ -371,9 +378,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     }
 }
 
-/// Sennheiser's app offers the Momentum Sport only off and on ("Outdoor").
-fn has_wind_auto(model: &str) -> bool {
-    !model.starts_with("MSPORT")
+/// Stores adaptive and automatic wind reduction like other models, but adaptive makes no
+/// audible difference and Sennheiser's app reportedly offers neither.
+fn is_momentum_sport(model: &str) -> bool {
+    model.starts_with("MSPORT")
 }
 
 fn is_notification(frame: &Frame) -> bool {
@@ -470,6 +478,7 @@ mod tests {
             anc: true,
             transparency: 0,
             adaptive: false,
+            has_adaptive: false,
             wind: 0,
             wind_auto: false,
             eq: vec![0.0; 5],
@@ -533,6 +542,8 @@ mod tests {
                 .await
                 .is_err()
         );
+        let sport = vec![model(b"MSPORT1 Graphite\0")];
+        assert!(fake(sport).set_adaptive(true).await.is_err());
         let auto = vec![
             model(b"M4AEBT Black\0"),
             (encode(SET_SUB_MODE, &[1, 2]), reply(SET_SUB_MODE, &[])),

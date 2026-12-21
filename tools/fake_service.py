@@ -10,7 +10,7 @@ deleting the desktop's own socket, and the others avoid waiting for portals.
 from gi.repository import Gio, GLib
 
 NAME, PATH = "org.earmark.Daemon1", "/org/earmark/Daemon1"
-DEVICES = "a(ssaybybybad(dd))"
+DEVICES = "a(ssaybybbybad(dd))"
 XML = f"""<node><interface name="{NAME}">
 <method name="Devices"><arg direction="out" type="{DEVICES}"/></method>
 <method name="SetAnc"><arg direction="in" type="b"/></method>
@@ -20,7 +20,7 @@ XML = f"""<node><interface name="{NAME}">
 <method name="SetEq"><arg direction="in" type="ad"/></method>
 <signal name="Changed"><arg type="{DEVICES}"/></signal>
 </interface></node>"""
-state = {"SetAnc": False, "SetTransparency": 40, "SetAdaptive": False, "SetWind": 2}
+state = {"SetAnc": False, "SetTransparency": 40, "SetAdaptive": False, "has_adaptive": True, "SetWind": 2}
 eq = [2.0, 0.0, -10.0]
 
 

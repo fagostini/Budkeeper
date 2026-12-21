@@ -410,9 +410,11 @@ impl Ui {
             Ok(devices) => devices.first(),
             Err(e) => {
                 eprintln!("cannot reach the service: {e}");
-                self.empty.set_title("Service not running");
-                self.empty
-                    .set_description(Some("Start it with: earmark daemon"));
+                self.empty.set_title("Can't reach the service");
+                // After an update, a window left open can't talk to the new service.
+                self.empty.set_description(Some(
+                    "Close this window and open it again. If that doesn't help, run: earmark daemon",
+                ));
                 self.stack.set_visible_child_name("empty");
                 return;
             }
@@ -434,6 +436,7 @@ impl Ui {
         self.anc.set_active(s.anc);
         self.transparency.set_value(s.transparency.into());
         self.adaptive.set_active(s.adaptive);
+        self.adaptive.set_visible(s.has_adaptive);
         let labels = s.wind_labels();
         if self.wind_labels.get() != labels {
             self.wind.set_model(Some(&gtk::StringList::new(labels)));
