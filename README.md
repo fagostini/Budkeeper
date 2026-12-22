@@ -15,6 +15,17 @@ Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes.
 
 Settings are confirmed by reading them back from the headphones.
 
+## Known issues
+
+- The earbuds briefly lost their Bluetooth connection three times during
+  development, while sending many test commands or updating Budkeeper. They
+  reconnected by themselves. The cause is unknown.
+- On the MOMENTUM Sport, transparency levels and wind noise reduction are
+  stored correctly, but nobody has confirmed by ear that they make a difference.
+- Not tested yet: changing modes by touch on the earbuds, using Sennheiser's
+  phone app at the same time, starting at login, Wayland, and desktops other
+  than Cinnamon.
+
 ## Install
 
 Needs Rust, BlueZ and the GTK 4.14, libadwaita 1.5 and D-Bus development
