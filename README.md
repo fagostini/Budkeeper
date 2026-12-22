@@ -22,9 +22,8 @@ Settings are confirmed by reading them back from the headphones.
   development, while sending many test commands or updating Budkeeper. They
   reconnected by themselves. The cause is unknown.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
-- Not tested yet: changing modes by touch on the earbuds, using Sennheiser's
-  phone app at the same time, starting at login, Wayland, and desktops other
-  than Cinnamon.
+- Not tested yet: using Sennheiser's phone app at the same time, starting at
+  login, Wayland, and desktops other than Cinnamon.
 
 ## Install
 
