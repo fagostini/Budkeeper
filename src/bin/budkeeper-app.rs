@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use budkeeper::daemon::ApiProxy;
-use budkeeper::gaia::Status;
+use budkeeper::gaia::{NoiseMode, Status, WIND_LABELS};
 use budkeeper::presets::Presets;
 use futures::StreamExt;
 use gtk::glib;
@@ -18,6 +18,7 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy)]
 enum Control {
+    NoiseMode,
     Anc,
     Transparency,
     Adaptive,
@@ -43,14 +44,13 @@ struct Ui {
     device: adw::PreferencesGroup,
     battery: gtk::Label,
     touch: adw::SwitchRow,
+    /// Replaces the other noise controls on models where they are one choice.
+    noise_mode: adw::ComboRow,
     anc: adw::SwitchRow,
     transparency_row: adw::ActionRow,
     transparency: gtk::Scale,
-    /// Shown instead of the slider on models without levels.
-    transparency_switch: adw::SwitchRow,
     adaptive: adw::SwitchRow,
     wind: adw::ComboRow,
-    wind_labels: Cell<&'static [&'static str]>,
     eq_group: adw::PreferencesGroup,
     /// "Custom", then the saved presets in `preset_names`.
     preset: adw::ComboRow,
@@ -91,11 +91,14 @@ impl Ui {
         let touch = adw::SwitchRow::builder().title("Touch controls").build();
         device.add(&touch);
 
+        let noise_mode = adw::ComboRow::builder()
+            .title("Mode")
+            .model(&gtk::StringList::new(&NoiseMode::ALL.map(NoiseMode::label)))
+            .build();
         let anc = adw::SwitchRow::builder().title("Noise cancelling").build();
         let (transparency_row, transparency) = slider_row("Transparency", 0.0, 100.0, 1.0);
         transparency.set_digits(0);
         transparency.set_format_value_func(|_, value| format!("{value:.0}%"));
-        let transparency_switch = adw::SwitchRow::builder().title("Transparency").build();
         let noise = adw::PreferencesGroup::builder()
             .title("Noise control")
             .build();
@@ -103,11 +106,14 @@ impl Ui {
             .title("Adaptive")
             .subtitle("Turns transparency off")
             .build();
-        let wind = adw::ComboRow::builder().title("Anti-wind").build();
+        let wind = adw::ComboRow::builder()
+            .title("Anti-wind")
+            .model(&gtk::StringList::new(&WIND_LABELS))
+            .build();
+        noise.add(&noise_mode);
         noise.add(&anc);
         noise.add(&adaptive);
         noise.add(&transparency_row);
-        noise.add(&transparency_switch);
         noise.add(&wind);
 
         let reset = gtk::Button::builder()
@@ -171,13 +177,12 @@ impl Ui {
             device,
             battery,
             touch,
+            noise_mode,
             anc,
             transparency_row,
             transparency,
-            transparency_switch,
             adaptive,
             wind,
-            wind_labels: Cell::default(),
             eq_group,
             preset,
             preset_names: RefCell::default(),
@@ -193,13 +198,12 @@ impl Ui {
                 }
             }
         };
+        let edit = on_edit(Control::NoiseMode);
+        ui.noise_mode.connect_selected_notify(move |_| edit());
         let edit = on_edit(Control::Anc);
         ui.anc.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Transparency);
         ui.transparency.connect_value_changed(move |_| edit());
-        let edit = on_edit(Control::Transparency);
-        ui.transparency_switch
-            .connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Adaptive);
         ui.adaptive.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Touch);
@@ -390,15 +394,13 @@ impl Ui {
             }
             if ui.latest[control as usize].get() == this {
                 let result = match control {
+                    Control::NoiseMode => {
+                        let mode = NoiseMode::ALL[ui.noise_mode.selected() as usize];
+                        ui.service.set_noise_mode(mode).await
+                    }
                     Control::Anc => ui.service.set_anc(ui.anc.is_active()).await,
                     Control::Transparency => {
-                        let level = if ui.transparency_row.is_visible() {
-                            ui.transparency.value().round() as u8
-                        } else if ui.transparency_switch.is_active() {
-                            100
-                        } else {
-                            0
-                        };
+                        let level = ui.transparency.value().round() as u8;
                         ui.service.set_transparency(level).await
                     }
                     Control::Adaptive => ui.service.set_adaptive(ui.adaptive.is_active()).await,
@@ -459,19 +461,19 @@ impl Ui {
         self.battery.set_label(&s.battery_text());
         self.touch.set_active(s.touch);
         self.touch.set_visible(s.has_touch);
+        let mode = s.noise_mode();
+        let index = NoiseMode::ALL.iter().position(|m| *m == mode);
+        self.noise_mode
+            .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
+        self.noise_mode.set_visible(s.has_noise_modes());
         self.anc.set_active(s.anc);
+        self.anc.set_visible(!s.has_noise_modes());
         self.transparency.set_value(s.transparency.into());
-        self.transparency_row.set_visible(s.transparency_levels);
-        self.transparency_switch.set_active(s.transparency > 0);
-        self.transparency_switch.set_visible(!s.transparency_levels);
+        self.transparency_row.set_visible(!s.has_noise_modes());
         self.adaptive.set_active(s.adaptive);
         self.adaptive.set_visible(s.has_adaptive);
-        let labels = s.wind_labels();
-        if self.wind_labels.get() != labels {
-            self.wind.set_model(Some(&gtk::StringList::new(labels)));
-            self.wind_labels.set(labels);
-        }
         self.wind.set_selected(s.wind.into());
+        self.wind.set_visible(!s.has_noise_modes());
         self.show_eq(s);
         self.show_presets(s);
         self.stack.set_visible_child_name("device");

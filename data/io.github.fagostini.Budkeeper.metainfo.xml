@@ -25,11 +25,16 @@
   <screenshots>
     <screenshot type="default">
       <caption>Noise control and equalizer</caption>
-      <image>https://raw.githubusercontent.com/fagostini/Budkeeper/v0.1.2/data/screenshot.png</image>
+      <image>https://raw.githubusercontent.com/fagostini/Budkeeper/v0.1.3/data/screenshot.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.3" date="2026-12-22">
+      <description>
+        <p>On the MOMENTUM Sport, one noise mode selector replaces the separate noise switches. New app icon.</p>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-22">
       <description>
         <p>Adds a switch for the touch controls, and shows which battery level belongs to the left earbud, right earbud and case.</p>

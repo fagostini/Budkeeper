@@ -108,7 +108,7 @@ pub struct Status {
     pub adaptive: bool,
     /// Whether adaptive does anything on this model.
     pub has_adaptive: bool,
-    /// Wind noise reduction, as an index into `wind_labels`.
+    /// Wind noise reduction, as an index into `WIND_LABELS`.
     pub wind: u8,
     /// Whether the model has automatic wind reduction, besides off and on.
     pub wind_auto: bool,
@@ -121,15 +121,10 @@ pub struct Status {
     pub eq_range: (f32, f32),
 }
 
-impl Status {
-    pub fn wind_labels(&self) -> &'static [&'static str] {
-        if self.wind_auto {
-            &["Off", "Max", "Auto"]
-        } else {
-            &["Off", "On"]
-        }
-    }
+/// Names for `Status::wind`.
+pub const WIND_LABELS: [&str; 3] = ["Off", "Max", "Auto"];
 
+impl Status {
     pub fn battery_text(&self) -> String {
         let format = |level: &u8, min| match level {
             0..=100 if *level >= min => format!("{level}%"),
@@ -147,21 +142,61 @@ impl Status {
     }
 }
 
-/// What the hotkey cycles through.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The noise settings as one choice, like the triple tap on the Momentum Sport.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type, clap::ValueEnum)]
+#[zvariant(crate = "zbus::zvariant")]
 pub enum NoiseMode {
+    #[value(name = "anc")]
     Cancelling,
+    /// Only for models with `Status::has_noise_modes`
+    #[value(name = "wind")]
+    AntiWind,
     Transparency,
     Off,
 }
 
+impl NoiseMode {
+    pub const ALL: [Self; 4] = [
+        Self::Cancelling,
+        Self::AntiWind,
+        Self::Transparency,
+        Self::Off,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cancelling => "Noise cancelling",
+            Self::AntiWind => "Anti-wind",
+            Self::Transparency => "Transparency",
+            Self::Off => "Off",
+        }
+    }
+}
+
 impl Status {
-    /// Any transparency level from 50 counts as transparency mode.
+    /// Whether the noise settings are one choice. Other models can combine them,
+    /// and have transparency levels.
+    pub fn has_noise_modes(&self) -> bool {
+        !self.transparency_levels
+    }
+
+    /// Any transparency level from 50 counts as transparency mode. In that mode the
+    /// Momentum Sport still reports noise cancelling, and maybe wind reduction, as on.
+    pub fn noise_mode(&self) -> NoiseMode {
+        match self {
+            s if s.transparency >= 50 => NoiseMode::Transparency,
+            s if !s.anc => NoiseMode::Off,
+            s if s.has_noise_modes() && s.wind > 0 => NoiseMode::AntiWind,
+            _ => NoiseMode::Cancelling,
+        }
+    }
+
+    /// What the hotkey switches to.
     pub fn next_noise_mode(&self) -> NoiseMode {
-        match (self.anc, self.transparency) {
-            (false, _) => NoiseMode::Cancelling,
-            (true, 0..50) => NoiseMode::Transparency,
-            (true, _) => NoiseMode::Off,
+        match self.noise_mode() {
+            NoiseMode::Off => NoiseMode::Cancelling,
+            NoiseMode::Cancelling | NoiseMode::AntiWind => NoiseMode::Transparency,
+            NoiseMode::Transparency => NoiseMode::Off,
         }
     }
 }
@@ -286,6 +321,43 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             "these headphones don't have that wind setting"
         );
         self.set_sub_mode(SUB_MODE_WIND, value).await
+    }
+
+    pub async fn set_noise_mode(&mut self, mode: NoiseMode) -> Result<()> {
+        let one_choice = is_momentum_sport(&self.model().await?);
+        ensure!(
+            one_choice || mode != NoiseMode::AntiWind,
+            "these headphones combine wind reduction with other modes; set it separately"
+        );
+        if mode != NoiseMode::Transparency {
+            self.set_transparency(0).await?;
+        }
+        if one_choice {
+            match mode {
+                NoiseMode::Cancelling => self.set_wind(0).await?,
+                NoiseMode::AntiWind => self.set_wind(1).await?,
+                NoiseMode::Transparency | NoiseMode::Off => {}
+            }
+        }
+        // On in transparency mode too, as when it is chosen by tapping the Momentum Sport.
+        let anc = mode != NoiseMode::Off;
+        if self.anc().await? != anc {
+            self.set_anc(anc).await?;
+        }
+        // Last, as turning noise cancelling on turns this off.
+        if mode == NoiseMode::Transparency {
+            self.set_transparency(100).await?;
+        }
+        Ok(())
+    }
+
+    /// Reads only the noise settings again, which is faster than `status`.
+    pub async fn update_noise(&mut self, status: &mut Status) -> Result<()> {
+        status.anc = self.anc().await?;
+        status.transparency = self.transparency(status.transparency_levels).await?;
+        status.adaptive = self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0;
+        status.wind = self.sub_mode(SUB_MODE_WIND).await?;
+        Ok(())
     }
 
     async fn model(&mut self) -> Result<String> {
@@ -569,17 +641,25 @@ mod tests {
         };
         assert_eq!(headphones.battery_text(), "42%");
 
-        let next = |anc, transparency| {
+        use NoiseMode::*;
+        for (anc, wind, transparency, mode, next) in [
+            (true, 0, 0, Cancelling, Transparency),
+            (true, 1, 0, AntiWind, Transparency),
+            // Reported like this after tapping to transparency.
+            (true, 1, 100, Transparency, Off),
+            (false, 1, 0, Off, Cancelling),
+        ] {
             let status = Status {
                 anc,
+                wind,
                 transparency,
                 ..expected.clone()
             };
-            status.next_noise_mode()
-        };
-        assert_eq!(next(true, 0), NoiseMode::Transparency);
-        assert_eq!(next(true, 100), NoiseMode::Off);
-        assert_eq!(next(false, 100), NoiseMode::Cancelling);
+            assert_eq!(
+                (status.noise_mode(), status.next_noise_mode()),
+                (mode, next)
+            );
+        }
     }
 
     #[tokio::test]
@@ -653,6 +733,92 @@ mod tests {
             modes(2, 0),
         ];
         fake(auto).set_wind(2).await.unwrap();
+    }
+
+    /// Headphones that keep their settings. Like the Momentum Sport, they turn
+    /// transparency off when noise cancelling is turned on.
+    fn simulated(model: &'static [u8]) -> Client<DuplexStream> {
+        let (ours, mut theirs) = duplex(1024);
+        tokio::spawn(async move {
+            let (mut anc, mut wind, mut hearing, mut level) = (0, 0, 0, 0);
+            let mut buf = Vec::new();
+            while theirs.read_buf(&mut buf).await.unwrap() > 0 {
+                while let Some(f) = decode(&mut buf) {
+                    let answer = match (f.command, &f.payload[..]) {
+                        (GET_MODEL, _) => model.to_vec(),
+                        (GET_ANC, _) => vec![anc],
+                        (GET_SUB_MODES, _) => vec![1, wind, 2, 0, 3, 0],
+                        (GET_TRANSPARENT_HEARING, _) => vec![hearing],
+                        (GET_TRANSPARENCY, _) => vec![level],
+                        (SET_ANC, [on]) => {
+                            anc = *on;
+                            if anc == 1 {
+                                hearing = 0;
+                            }
+                            vec![]
+                        }
+                        (SET_SUB_MODE, [SUB_MODE_WIND, value]) => {
+                            wind = *value;
+                            vec![]
+                        }
+                        (SET_TRANSPARENT_HEARING, [on]) => {
+                            hearing = *on;
+                            vec![]
+                        }
+                        (SET_TRANSPARENCY, [value]) => {
+                            level = *value;
+                            vec![]
+                        }
+                        other => panic!("unexpected {other:02x?}"),
+                    };
+                    theirs.write_all(&reply(f.command, &answer)).await.unwrap();
+                }
+            }
+        });
+        Client::new(ours)
+    }
+
+    #[tokio::test]
+    async fn every_noise_mode_can_follow_every_other() {
+        let mut status = Status {
+            model: String::new(),
+            firmware: String::new(),
+            battery: vec![],
+            anc: false,
+            transparency: 0,
+            transparency_levels: false,
+            adaptive: false,
+            has_adaptive: false,
+            wind: 0,
+            wind_auto: false,
+            touch: true,
+            has_touch: true,
+            eq: vec![],
+            eq_range: (0.0, 0.0),
+        };
+        let mut sport = simulated(b"MSPORT1 Graphite\0");
+        for from in NoiseMode::ALL {
+            for to in NoiseMode::ALL {
+                for mode in [from, to] {
+                    sport.set_noise_mode(mode).await.unwrap();
+                    sport.update_noise(&mut status).await.unwrap();
+                    assert_eq!(status.noise_mode(), mode, "{from:?} to {to:?}");
+                }
+            }
+        }
+        // Where wind reduction is a setting of its own, modes leave it alone.
+        let mut other = simulated(b"M4AEBT Black\0");
+        status.transparency_levels = true;
+        other.set_wind(2).await.unwrap();
+        for mode in NoiseMode::ALL {
+            let result = other.set_noise_mode(mode).await;
+            assert_eq!(result.is_ok(), mode != NoiseMode::AntiWind);
+            other.update_noise(&mut status).await.unwrap();
+            assert_eq!(status.wind, 2);
+            if result.is_ok() {
+                assert_eq!(status.noise_mode(), mode);
+            }
+        }
     }
 
     #[tokio::test]

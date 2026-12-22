@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use bluer::Session;
 use budkeeper::Link;
 use budkeeper::daemon::{self, ApiProxy};
-use budkeeper::gaia::{NoiseMode, Status};
+use budkeeper::gaia::{NoiseMode, Status, WIND_LABELS};
 use budkeeper::presets::Presets;
 use clap::{Parser, Subcommand, ValueEnum};
 use futures::StreamExt;
@@ -37,6 +37,8 @@ enum Command {
         #[arg(required = true, allow_negative_numbers = true)]
         gains: Vec<f32>,
     },
+    /// Choose one noise mode
+    Mode { mode: NoiseMode },
     /// Switch to the next noise mode: cancelling, transparency, off. Made for a keyboard shortcut
     Cycle,
     /// Save and apply named EQ settings
@@ -71,24 +73,20 @@ fn print(s: &Status) {
     println!("Model             {}", s.model);
     println!("Firmware          {}", s.firmware);
     println!("Battery           {}", s.battery_text());
-    println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
-    let transparency = match s.transparency {
-        level if s.transparency_levels => level.to_string(),
-        0 => "off".into(),
-        _ => "on".into(),
-    };
-    println!("Transparency      {transparency}");
-    if s.has_adaptive {
-        println!(
-            "Adaptive          {}",
-            if s.adaptive { "on" } else { "off" }
-        );
+    if s.has_noise_modes() {
+        println!("Noise mode        {}", s.noise_mode().label());
+    } else {
+        println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
+        println!("Transparency      {}", s.transparency);
+        if s.has_adaptive {
+            println!(
+                "Adaptive          {}",
+                if s.adaptive { "on" } else { "off" }
+            );
+        }
+        let wind = WIND_LABELS.get(usize::from(s.wind)).unwrap_or(&"unknown");
+        println!("Anti-wind         {}", wind.to_lowercase());
     }
-    let wind = s
-        .wind_labels()
-        .get(usize::from(s.wind))
-        .unwrap_or(&"unknown");
-    println!("Anti-wind         {}", wind.to_lowercase());
     if s.has_touch {
         println!("Touch controls    {}", if s.touch { "on" } else { "off" });
     }
@@ -178,6 +176,13 @@ impl Headphones {
         }
     }
 
+    async fn set_noise_mode(&mut self, mode: NoiseMode) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_noise_mode(mode).await?),
+            Self::Direct(link) => link.client.set_noise_mode(mode).await,
+        }
+    }
+
     async fn set_eq(&mut self, gains: Vec<f32>) -> Result<()> {
         match self {
             Self::Service(s) => Ok(s.set_eq(gains).await?),
@@ -194,18 +199,8 @@ impl Headphones {
 
     async fn cycle(&mut self) -> Result<()> {
         let mode = self.status().await?.next_noise_mode();
-        match mode {
-            NoiseMode::Cancelling => {
-                self.set_transparency(0).await?;
-                self.set_anc(true).await?;
-            }
-            NoiseMode::Transparency => self.set_transparency(100).await?,
-            NoiseMode::Off => {
-                self.set_transparency(0).await?;
-                self.set_anc(false).await?;
-            }
-        }
-        println!("{mode:?}");
+        self.set_noise_mode(mode).await?;
+        println!("{}", mode.label());
         Ok(())
     }
 
@@ -292,6 +287,7 @@ async fn main() -> Result<()> {
         Command::Wind { value } => headphones.set_wind(value as u8).await?,
         Command::Touch { state } => headphones.set_touch(state == Switch::On).await?,
         Command::Eq { gains } => headphones.set_eq(gains).await?,
+        Command::Mode { mode } => headphones.set_noise_mode(mode).await?,
         Command::Cycle => headphones.cycle().await?,
         Command::Preset(command) => headphones.preset(command).await?,
         Command::Watch => headphones.watch().await?,

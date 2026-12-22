@@ -5,7 +5,8 @@ transparency, wind noise reduction, equalizer and touch controls, without a
 phone.
 
 There is a window, a tray icon and a command line (`budkeeper --help`).
-Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes.
+Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes, or
+`budkeeper mode transparency` (or `anc`, `wind`, `off`) to pick one.
 
 ## Supported headphones
 

@@ -14,7 +14,7 @@ use tokio::time::{sleep, timeout};
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
 
-use crate::gaia::{Client, Status};
+use crate::gaia::{Client, NoiseMode, Status, WIND_LABELS};
 
 pub const BUS_NAME: &str = "io.github.fagostini.Budkeeper.Daemon1";
 const OBJECT_PATH: &str = "/io/github/fagostini/Budkeeper/Daemon1";
@@ -30,6 +30,7 @@ enum Change {
     Transparency(u8),
     Adaptive(bool),
     Wind(u8),
+    NoiseMode(NoiseMode),
     Touch(bool),
     Eq(Vec<f32>),
 }
@@ -88,6 +89,11 @@ impl Api {
     /// 0 off, 1 max, 2 automatic where the model has it.
     async fn set_wind(&self, value: u8) -> fdo::Result<()> {
         self.send(Change::Wind(value)).await
+    }
+
+    /// 0 noise cancelling, 1 anti-wind, 2 transparency, 3 off.
+    async fn set_noise_mode(&self, mode: NoiseMode) -> fdo::Result<()> {
+        self.send(Change::NoiseMode(mode)).await
     }
 
     async fn set_touch(&self, on: bool) -> fdo::Result<()> {
@@ -188,21 +194,34 @@ impl ksni::Tray for Tray {
         let wind = RadioGroup {
             selected: s.wind.into(),
             select: Box::new(|tray: &mut Self, i| tray.send(Change::Wind(i as u8))),
-            options: s
-                .wind_labels()
-                .iter()
-                .map(|text| RadioItem {
-                    label: (*text).into(),
-                    ..Default::default()
-                })
-                .collect(),
+            options: radio_items(&WIND_LABELS),
         };
-        vec![
+        let mode = s.noise_mode();
+        let modes = RadioGroup {
+            selected: NoiseMode::ALL
+                .iter()
+                .position(|m| *m == mode)
+                .unwrap_or(usize::MAX),
+            select: Box::new(|tray: &mut Self, i| {
+                if let Some(mode) = NoiseMode::ALL.get(i) {
+                    tray.send(Change::NoiseMode(*mode));
+                }
+            }),
+            options: radio_items(&NoiseMode::ALL.map(NoiseMode::label)),
+        };
+        let mut menu = vec![
             label(s.model.clone()),
             label(format!("Battery {}", s.battery_text())),
             MenuItem::Separator,
+        ];
+        if s.has_noise_modes() {
+            menu.push(modes.into());
+            menu.push(MenuItem::Separator);
+        }
+        menu.extend([
             CheckmarkItem {
                 label: "Noise cancelling".into(),
+                visible: !s.has_noise_modes(),
                 checked: s.anc,
                 activate: Box::new(|tray: &mut Self| {
                     if let Some(on) = tray.status.as_ref().map(|s| s.anc) {
@@ -224,18 +243,6 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-            CheckmarkItem {
-                label: "Transparency".into(),
-                visible: !s.transparency_levels,
-                checked: s.transparency > 0,
-                activate: Box::new(|tray: &mut Self| {
-                    if let Some(level) = tray.status.as_ref().map(|s| s.transparency) {
-                        tray.send(Change::Transparency(if level > 0 { 0 } else { 100 }));
-                    }
-                }),
-                ..Default::default()
-            }
-            .into(),
             SubMenu {
                 label: format!("Transparency ({}%)", s.transparency),
                 visible: s.transparency_levels,
@@ -245,6 +252,7 @@ impl ksni::Tray for Tray {
             .into(),
             SubMenu {
                 label: "Anti-wind".into(),
+                visible: !s.has_noise_modes(),
                 submenu: vec![wind.into()],
                 ..Default::default()
             }
@@ -268,8 +276,17 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-        ]
+        ]);
+        menu
     }
+}
+
+fn radio_items(labels: &[&str]) -> Vec<RadioItem> {
+    let item = |label: &&str| RadioItem {
+        label: (*label).into(),
+        ..Default::default()
+    };
+    labels.iter().map(item).collect()
 }
 
 /// Starts the window, or raises it if it is open. Tokio reaps the process when it exits.
@@ -298,6 +315,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                     Change::Transparency(level) => client.set_transparency(*level).await,
                     Change::Adaptive(on) => client.set_adaptive(*on).await,
                     Change::Wind(value) => client.set_wind(*value).await,
+                    Change::NoiseMode(mode) => client.set_noise_mode(*mode).await,
                     Change::Touch(on) => client.set_touch(*on).await,
                     Change::Eq(gains) => client.set_eq(gains).await,
                 };
@@ -324,6 +342,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         }
                         Change::Wind(value) => status.wind = value,
+                        Change::NoiseMode(_) => client.update_noise(&mut status).await?,
                         Change::Touch(on) => status.touch = on,
                         Change::Eq(gains) => status.eq = gains,
                     }
