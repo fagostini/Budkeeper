@@ -30,6 +30,8 @@ enum Command {
     Adaptive { state: Switch },
     /// Set wind noise reduction
     Wind { value: Wind },
+    /// Turn the touch controls on the headphones on or off
+    Touch { state: Switch },
     /// Set the EQ: one gain in dB per band, lowest band first
     Eq {
         #[arg(required = true, allow_negative_numbers = true)]
@@ -87,6 +89,9 @@ fn print(s: &Status) {
         .get(usize::from(s.wind))
         .unwrap_or(&"unknown");
     println!("Anti-wind         {}", wind.to_lowercase());
+    if s.has_touch {
+        println!("Touch controls    {}", if s.touch { "on" } else { "off" });
+    }
     println!("EQ (dB)           {}", eq.join("  "));
 }
 
@@ -177,6 +182,13 @@ impl Headphones {
         match self {
             Self::Service(s) => Ok(s.set_eq(gains).await?),
             Self::Direct(link) => link.client.set_eq(&gains).await,
+        }
+    }
+
+    async fn set_touch(&mut self, on: bool) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_touch(on).await?),
+            Self::Direct(link) => link.client.set_touch(on).await,
         }
     }
 
@@ -278,6 +290,7 @@ async fn main() -> Result<()> {
         Command::Transparency { level } => headphones.set_transparency(level).await?,
         Command::Adaptive { state } => headphones.set_adaptive(state == Switch::On).await?,
         Command::Wind { value } => headphones.set_wind(value as u8).await?,
+        Command::Touch { state } => headphones.set_touch(state == Switch::On).await?,
         Command::Eq { gains } => headphones.set_eq(gains).await?,
         Command::Cycle => headphones.cycle().await?,
         Command::Preset(command) => headphones.preset(command).await?,

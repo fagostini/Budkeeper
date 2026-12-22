@@ -13,6 +13,7 @@
     <ul>
       <li>Noise cancelling, transparency and wind noise reduction</li>
       <li>Equalizer with named presets</li>
+      <li>Turning touch controls on and off</li>
       <li>Tray icon, and a command line for keyboard shortcuts</li>
     </ul>
     <p>Tested with the MOMENTUM Sport. Other models that use the same control protocol, such as the MOMENTUM 4 and ACCENTUM, may work but are untested.</p>
@@ -24,11 +25,16 @@
   <screenshots>
     <screenshot type="default">
       <caption>Noise control and equalizer</caption>
-      <image>https://raw.githubusercontent.com/fagostini/Budkeeper/v0.1.1/data/screenshot.png</image>
+      <image>https://raw.githubusercontent.com/fagostini/Budkeeper/v0.1.2/data/screenshot.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.2" date="2026-12-22">
+      <description>
+        <p>Adds a switch for the touch controls, and shows which battery level belongs to the left earbud, right earbud and case.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-22">
       <description>
         <p>Fixes transparency on the MOMENTUM Sport, which had no effect. It is now an on/off switch, as this model has no levels.</p>

@@ -10,22 +10,24 @@ deleting the desktop's own socket, and the others avoid waiting for portals.
 from gi.repository import Gio, GLib
 
 NAME, PATH = "io.github.fagostini.Budkeeper.Daemon1", "/io/github/fagostini/Budkeeper/Daemon1"
-DEVICES = "a(ssaybybbbybad(dd))"
+DEVICES = "a(ssaybybbbybbbad(dd))"
 XML = f"""<node><interface name="{NAME}">
 <method name="Devices"><arg direction="out" type="{DEVICES}"/></method>
 <method name="SetAnc"><arg direction="in" type="b"/></method>
 <method name="SetTransparency"><arg direction="in" type="y"/></method>
 <method name="SetAdaptive"><arg direction="in" type="b"/></method>
 <method name="SetWind"><arg direction="in" type="y"/></method>
+<method name="SetTouch"><arg direction="in" type="b"/></method>
 <method name="SetEq"><arg direction="in" type="ad"/></method>
 <signal name="Changed"><arg type="{DEVICES}"/></signal>
 </interface></node>"""
 state = {"SetAnc": False, "SetTransparency": 40, "transparency_levels": True, "SetAdaptive": False, "has_adaptive": True, "SetWind": 2}
+touch = {"SetTouch": True}
 eq = [2.0, 0.0, -10.0]
 
 
 def devices():
-    device = ("Simulated <Headset>", "1.0", [55], *state.values(), True, eq, (-10.0, 10.0))
+    device = ("Simulated <Headset>", "1.0", [55], *state.values(), True, touch["SetTouch"], True, eq, (-10.0, 10.0))
     return GLib.Variant(f"({DEVICES})", ([device],))
 
 
@@ -38,6 +40,8 @@ def call(bus, _sender, _path, _iface, method, args, invocation):
         return invocation.return_dbus_error(f"{NAME}.Error", "simulated failure")
     if method == "SetEq":
         eq[:] = value
+    elif method == "SetTouch":
+        touch[method] = value
     else:
         state[method] = value
     bus.emit_signal(None, PATH, NAME, "Changed", devices())

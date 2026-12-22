@@ -22,6 +22,7 @@ enum Control {
     Transparency,
     Adaptive,
     Wind,
+    Touch,
     Eq,
 }
 
@@ -34,13 +35,14 @@ struct Ui {
     /// Edits not finished yet. Meanwhile `show` waits, or it would fight the user's drag.
     edits: Cell<u32>,
     /// Latest edit per control; older ones are dropped.
-    latest: [Cell<u32>; 5],
+    latest: [Cell<u32>; Control::Eq as usize + 1],
 
     toasts: adw::ToastOverlay,
     stack: gtk::Stack,
     empty: adw::StatusPage,
     device: adw::PreferencesGroup,
     battery: gtk::Label,
+    touch: adw::SwitchRow,
     anc: adw::SwitchRow,
     transparency_row: adw::ActionRow,
     transparency: gtk::Scale,
@@ -86,6 +88,8 @@ impl Ui {
         battery_row.add_suffix(&battery);
         let device = adw::PreferencesGroup::new();
         device.add(&battery_row);
+        let touch = adw::SwitchRow::builder().title("Touch controls").build();
+        device.add(&touch);
 
         let anc = adw::SwitchRow::builder().title("Noise cancelling").build();
         let (transparency_row, transparency) = slider_row("Transparency", 0.0, 100.0, 1.0);
@@ -151,7 +155,7 @@ impl Ui {
             .application(app)
             .title("Budkeeper")
             .default_width(460)
-            .default_height(860)
+            .default_height(920)
             .content(&layout)
             .build();
 
@@ -166,6 +170,7 @@ impl Ui {
             empty,
             device,
             battery,
+            touch,
             anc,
             transparency_row,
             transparency,
@@ -197,6 +202,8 @@ impl Ui {
             .connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Adaptive);
         ui.adaptive.connect_active_notify(move |_| edit());
+        let edit = on_edit(Control::Touch);
+        ui.touch.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Wind);
         ui.wind.connect_selected_notify(move |_| edit());
         let weak = Rc::downgrade(&ui);
@@ -396,6 +403,7 @@ impl Ui {
                     }
                     Control::Adaptive => ui.service.set_adaptive(ui.adaptive.is_active()).await,
                     Control::Wind => ui.service.set_wind(ui.wind.selected() as u8).await,
+                    Control::Touch => ui.service.set_touch(ui.touch.is_active()).await,
                     Control::Eq => ui.service.set_eq(ui.gains()).await,
                 };
                 if let Err(e) = result {
@@ -449,6 +457,8 @@ impl Ui {
             glib::markup_escape_text(&s.firmware)
         )));
         self.battery.set_label(&s.battery_text());
+        self.touch.set_active(s.touch);
+        self.touch.set_visible(s.has_touch);
         self.anc.set_active(s.anc);
         self.transparency.set_value(s.transparency.into());
         self.transparency_row.set_visible(s.transparency_levels);

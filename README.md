@@ -1,7 +1,8 @@
 # Budkeeper
 
 Control Sennheiser headphones from Linux: battery, noise cancelling,
-transparency, wind noise reduction and equalizer, without a phone.
+transparency, wind noise reduction, equalizer and touch controls, without a
+phone.
 
 There is a window, a tray icon and a command line (`budkeeper --help`).
 Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes.

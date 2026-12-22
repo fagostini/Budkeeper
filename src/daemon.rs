@@ -30,6 +30,7 @@ enum Change {
     Transparency(u8),
     Adaptive(bool),
     Wind(u8),
+    Touch(bool),
     Eq(Vec<f32>),
 }
 
@@ -87,6 +88,10 @@ impl Api {
     /// 0 off, 1 max, 2 automatic where the model has it.
     async fn set_wind(&self, value: u8) -> fdo::Result<()> {
         self.send(Change::Wind(value)).await
+    }
+
+    async fn set_touch(&self, on: bool) -> fdo::Result<()> {
+        self.send(Change::Touch(on)).await
     }
 
     /// One gain in dB per band, lowest band first.
@@ -244,6 +249,18 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Touch controls".into(),
+                visible: s.has_touch,
+                checked: s.touch,
+                activate: Box::new(|tray: &mut Self| {
+                    if let Some(on) = tray.status.as_ref().map(|s| s.touch) {
+                        tray.send(Change::Touch(!on));
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: "Open Budkeeper".into(),
@@ -281,6 +298,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                     Change::Transparency(level) => client.set_transparency(*level).await,
                     Change::Adaptive(on) => client.set_adaptive(*on).await,
                     Change::Wind(value) => client.set_wind(*value).await,
+                    Change::Touch(on) => client.set_touch(*on).await,
                     Change::Eq(gains) => client.set_eq(gains).await,
                 };
                 let failed = result.is_err();
@@ -306,6 +324,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         }
                         Change::Wind(value) => status.wind = value,
+                        Change::Touch(on) => status.touch = on,
                         Change::Eq(gains) => status.eq = gains,
                     }
                     publish(Some(status.clone())).await;

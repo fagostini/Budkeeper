@@ -25,6 +25,8 @@ const SET_EQ_BAND: u16 = 0x1001;
 const GET_EQ_BAND: u16 = 0x1002;
 const GET_FIRMWARE: u16 = 0x1201;
 const GET_MODEL: u16 = 0x1206;
+const SET_TOUCH_LOCK: u16 = 0x1606;
+const GET_TOUCH_LOCK: u16 = 0x1607;
 const SET_TRANSPARENT_HEARING: u16 = 0x1804;
 const GET_TRANSPARENT_HEARING: u16 = 0x1805;
 /// Payload of both: pairs of sub-mode and value.
@@ -40,8 +42,9 @@ const SUB_MODE_ADAPTIVE: u8 = 3;
 
 /// Features to watch: battery, user EQ, noise control.
 const WATCHED_FEATURES: [u8; 3] = [3, 8, 13];
-/// The Momentum Sport announces transparency changes here only.
-const FEATURE_TRANSPARENT_HEARING: u8 = 12;
+/// Touch lock, and the only place where the Momentum Sport announces transparency changes.
+/// Not known to exist on every model.
+const WATCHED_ON_SPORT: [u8; 2] = [11, 12];
 /// The Momentum Sport took up to 0.4 s to switch transparency.
 const APPLY_TIMEOUT: Duration = Duration::from_secs(2);
 const APPLY_POLL: Duration = Duration::from_millis(100);
@@ -94,8 +97,8 @@ pub(crate) fn decode(buf: &mut Vec<u8>) -> Option<Frame> {
 pub struct Status {
     pub model: String,
     pub firmware: String,
-    /// Percentages; 255 means not known yet, as seen just after connecting.
-    /// The Momentum Sport reports three batteries; their order is unconfirmed.
+    /// Percentages: one for headphones; left, right and case for earbuds.
+    /// 255, or 0 for earbuds, means not known, as seen just after connecting.
     pub battery: Vec<u8>,
     pub anc: bool,
     pub transparency: u8,
@@ -109,6 +112,9 @@ pub struct Status {
     pub wind: u8,
     /// Whether the model has automatic wind reduction, besides off and on.
     pub wind_auto: bool,
+    pub touch: bool,
+    /// Whether the touch controls can be turned on and off.
+    pub has_touch: bool,
     /// Gain in dB per band, lowest band first.
     pub eq: Vec<f32>,
     /// Lowest and highest gain in dB.
@@ -125,15 +131,19 @@ impl Status {
     }
 
     pub fn battery_text(&self) -> String {
-        let format = |level: &u8| match level {
-            0..=100 => format!("{level}%"),
+        let format = |level: &u8, min| match level {
+            0..=100 if *level >= min => format!("{level}%"),
             _ => "unknown".to_owned(),
         };
-        self.battery
+        if let [level] = &self.battery[..] {
+            return format(level, 0);
+        }
+        ["Left", "Right", "Case"]
             .iter()
-            .map(format)
+            .zip(&self.battery)
+            .map(|(name, level)| format!("{name} {}", format(level, 1)))
             .collect::<Vec<_>>()
-            .join("  ")
+            .join(" · ")
     }
 }
 
@@ -302,16 +312,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             self.request(SET_TRANSPARENT_HEARING, &[(level > 0).into()])
                 .await?;
         }
+        let (get, want) = if levels {
+            (GET_TRANSPARENCY, level)
+        } else {
+            (GET_TRANSPARENT_HEARING, (level > 0).into())
+        };
+        self.wait_until_applied(get, want).await
+    }
+
+    /// Touch controls on the headphones. The setting itself is a lock, so it is inverted.
+    pub async fn set_touch(&mut self, on: bool) -> Result<()> {
+        self.request(SET_TOUCH_LOCK, &[(!on).into()]).await?;
+        self.wait_until_applied(GET_TOUCH_LOCK, (!on).into()).await
+    }
+
+    async fn wait_until_applied(&mut self, get: u16, want: u8) -> Result<()> {
         let deadline = Instant::now() + APPLY_TIMEOUT;
-        let mut now = self.transparency(levels).await?;
-        while now != level && Instant::now() < deadline {
+        let mut now = self.get_byte(get, &[]).await?;
+        while now != want && Instant::now() < deadline {
             sleep(APPLY_POLL).await;
-            now = self.transparency(levels).await?;
+            now = self.get_byte(get, &[]).await?;
         }
-        ensure!(
-            now == level,
-            "headphones report transparency {now}, not {level}"
-        );
+        ensure!(now == want, "headphones report {now}, not {want}");
         Ok(())
     }
 
@@ -379,11 +401,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         let model = self.model().await?;
         let levels = !is_momentum_sport(&model);
         let firmware = self.request(GET_FIRMWARE, &[]).await?;
+        // Models without the setting reject this. If the connection broke, the next request fails.
+        let touch_lock = self.get_byte(GET_TOUCH_LOCK, &[]).await.ok();
         let (eq, eq_range) = self.eq().await?;
         Ok(Status {
             transparency_levels: levels,
             has_adaptive: levels,
             wind_auto: levels,
+            touch: touch_lock == Some(0),
+            has_touch: touch_lock.is_some(),
             model,
             firmware: firmware
                 .as_chunks::<2>()
@@ -407,8 +433,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             self.request(REGISTER, &[feature]).await?;
         }
         if is_momentum_sport(&self.model().await?) {
-            self.request(REGISTER, &[FEATURE_TRANSPARENT_HEARING])
-                .await?;
+            for feature in WATCHED_ON_SPORT {
+                self.request(REGISTER, &[feature]).await?;
+            }
         }
         Ok(())
     }
@@ -510,6 +537,10 @@ mod tests {
         for band in 0..5 {
             eq.push((encode(GET_EQ_BAND, &[band]), reply(GET_EQ_BAND, &[0])));
         }
+        eq.insert(
+            0,
+            (encode(GET_TOUCH_LOCK, &[]), reply(GET_TOUCH_LOCK, &[1])),
+        );
         script.splice(2..2, eq);
         let expected = Status {
             model: "MSPORT1 Graphite".into(),
@@ -522,11 +553,21 @@ mod tests {
             has_adaptive: false,
             wind: 0,
             wind_auto: false,
+            touch: false,
+            has_touch: true,
             eq: vec![0.0; 5],
             eq_range: (-6.0, 6.0),
         };
         assert_eq!(fake(script).status().await.unwrap(), expected);
-        assert_eq!(expected.battery_text(), "unknown  80%  100%");
+        assert_eq!(
+            expected.battery_text(),
+            "Left unknown · Right 80% · Case 100%"
+        );
+        let headphones = Status {
+            battery: vec![42],
+            ..expected.clone()
+        };
+        assert_eq!(headphones.battery_text(), "42%");
 
         let next = |anc, transparency| {
             let status = Status {
@@ -612,6 +653,15 @@ mod tests {
             modes(2, 0),
         ];
         fake(auto).set_wind(2).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn touch_controls_are_an_inverted_lock() {
+        let script = vec![
+            (encode(SET_TOUCH_LOCK, &[0]), reply(SET_TOUCH_LOCK, &[])),
+            (encode(GET_TOUCH_LOCK, &[]), reply(GET_TOUCH_LOCK, &[0])),
+        ];
+        fake(script).set_touch(true).await.unwrap();
     }
 
     #[tokio::test]
