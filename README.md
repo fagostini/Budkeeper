@@ -20,8 +20,6 @@ Settings are confirmed by reading them back from the headphones.
 - The earbuds briefly lost their Bluetooth connection three times during
   development, while sending many test commands or updating Budkeeper. They
   reconnected by themselves. The cause is unknown.
-- On the MOMENTUM Sport, wind noise reduction is stored correctly, but nobody
-  has confirmed by ear that it makes a difference.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
 - Not tested yet: changing modes by touch on the earbuds, using Sennheiser's
   phone app at the same time, starting at login, Wayland, and desktops other
