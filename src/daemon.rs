@@ -219,8 +219,21 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Transparency".into(),
+                visible: !s.transparency_levels,
+                checked: s.transparency > 0,
+                activate: Box::new(|tray: &mut Self| {
+                    if let Some(level) = tray.status.as_ref().map(|s| s.transparency) {
+                        tray.send(Change::Transparency(if level > 0 { 0 } else { 100 }));
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
             SubMenu {
                 label: format!("Transparency ({}%)", s.transparency),
+                visible: s.transparency_levels,
                 submenu: vec![levels.into()],
                 ..Default::default()
             }
@@ -276,7 +289,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 } else {
                     // Confirmed by read-back, so no need to wait for a slow full read.
                     match change {
-                        Change::Anc(on) => status.anc = on,
+                        Change::Anc(on) => {
+                            status.anc = on;
+                            // The Momentum Sport turns transparency off with this.
+                            status.transparency =
+                                client.transparency(status.transparency_levels).await?;
+                        }
                         Change::Transparency(level) => {
                             status.transparency = level;
                             status.adaptive &= level == 0;

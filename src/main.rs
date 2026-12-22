@@ -21,9 +21,9 @@ enum Command {
     Status,
     /// Turn noise cancelling on or off
     Anc { state: Switch },
-    /// Set how much outside sound comes through
+    /// Let outside sound through: on, off, or 0 to 100 where supported
     Transparency {
-        #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
+        #[arg(value_parser = parse_transparency)]
         level: u8,
     },
     /// Turn adaptive noise cancelling on or off, where supported. On resets transparency to 0
@@ -70,7 +70,12 @@ fn print(s: &Status) {
     println!("Firmware          {}", s.firmware);
     println!("Battery           {}", s.battery_text());
     println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
-    println!("Transparency      {}", s.transparency);
+    let transparency = match s.transparency {
+        level if s.transparency_levels => level.to_string(),
+        0 => "off".into(),
+        _ => "on".into(),
+    };
+    println!("Transparency      {transparency}");
     if s.has_adaptive {
         println!(
             "Adaptive          {}",
@@ -83,6 +88,18 @@ fn print(s: &Status) {
         .unwrap_or(&"unknown");
     println!("Anti-wind         {}", wind.to_lowercase());
     println!("EQ (dB)           {}", eq.join("  "));
+}
+
+fn parse_transparency(text: &str) -> Result<u8, String> {
+    match text {
+        "on" => Ok(100),
+        "off" => Ok(0),
+        _ => text
+            .parse()
+            .ok()
+            .filter(|level| *level <= 100)
+            .ok_or_else(|| "use on, off, or a number from 0 to 100".into()),
+    }
 }
 
 /// The background service, if it runs. It holds the control channel, so commands must go through it.
@@ -171,7 +188,10 @@ impl Headphones {
                 self.set_anc(true).await?;
             }
             NoiseMode::Transparency => self.set_transparency(100).await?,
-            NoiseMode::Off => self.set_anc(false).await?,
+            NoiseMode::Off => {
+                self.set_transparency(0).await?;
+                self.set_anc(false).await?;
+            }
         }
         println!("{mode:?}");
         Ok(())

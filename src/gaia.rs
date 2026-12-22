@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 use zbus::zvariant::Type;
 
 const START: [u8; 2] = [0xFF, 0x03];
@@ -25,6 +25,8 @@ const SET_EQ_BAND: u16 = 0x1001;
 const GET_EQ_BAND: u16 = 0x1002;
 const GET_FIRMWARE: u16 = 0x1201;
 const GET_MODEL: u16 = 0x1206;
+const SET_TRANSPARENT_HEARING: u16 = 0x1804;
+const GET_TRANSPARENT_HEARING: u16 = 0x1805;
 /// Payload of both: pairs of sub-mode and value.
 const SET_SUB_MODE: u16 = 0x1A00;
 const GET_SUB_MODES: u16 = 0x1A01;
@@ -38,6 +40,11 @@ const SUB_MODE_ADAPTIVE: u8 = 3;
 
 /// Features to watch: battery, user EQ, noise control.
 const WATCHED_FEATURES: [u8; 3] = [3, 8, 13];
+/// The Momentum Sport announces transparency changes here only.
+const FEATURE_TRANSPARENT_HEARING: u8 = 12;
+/// The Momentum Sport took up to 0.4 s to switch transparency.
+const APPLY_TIMEOUT: Duration = Duration::from_secs(2);
+const APPLY_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Frame {
@@ -92,6 +99,8 @@ pub struct Status {
     pub battery: Vec<u8>,
     pub anc: bool,
     pub transparency: u8,
+    /// Whether the model has levels between 0 (off) and 100 (on).
+    pub transparency_levels: bool,
     /// Adjusts noise cancelling to the surroundings. The headphones hold transparency at 0 meanwhile.
     pub adaptive: bool,
     /// Whether adaptive does anything on this model.
@@ -220,8 +229,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         Ok(())
     }
 
-    pub async fn transparency(&mut self) -> Result<u8> {
-        self.get_byte(GET_TRANSPARENCY, &[]).await
+    /// `levels` is `Status::transparency_levels`.
+    pub async fn transparency(&mut self, levels: bool) -> Result<u8> {
+        if levels {
+            self.get_byte(GET_TRANSPARENCY, &[]).await
+        } else {
+            let on = self.get_byte(GET_TRANSPARENT_HEARING, &[]).await? != 0;
+            Ok(if on { 100 } else { 0 })
+        }
     }
 
     async fn sub_mode(&mut self, mode: u8) -> Result<u8> {
@@ -272,12 +287,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
 
     pub async fn set_transparency(&mut self, level: u8) -> Result<()> {
         ensure!(level <= 100, "transparency must be 0 to 100");
+        let levels = !is_momentum_sport(&self.model().await?);
+        ensure!(
+            levels || matches!(level, 0 | 100),
+            "these headphones can only turn transparency on or off"
+        );
         // With adaptive on, the headphones accept a level but ignore it.
-        if level > 0 && self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0 {
+        if levels && level > 0 && self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0 {
             self.set_adaptive(false).await?;
         }
-        self.request(SET_TRANSPARENCY, &[level]).await?;
-        let now = self.transparency().await?;
+        if levels {
+            self.request(SET_TRANSPARENCY, &[level]).await?;
+        } else {
+            self.request(SET_TRANSPARENT_HEARING, &[(level > 0).into()])
+                .await?;
+        }
+        let deadline = Instant::now() + APPLY_TIMEOUT;
+        let mut now = self.transparency(levels).await?;
+        while now != level && Instant::now() < deadline {
+            sleep(APPLY_POLL).await;
+            now = self.transparency(levels).await?;
+        }
         ensure!(
             now == level,
             "headphones report transparency {now}, not {level}"
@@ -347,11 +377,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         // Cleared first, so a change during the reads below triggers another read.
         self.changed = false;
         let model = self.model().await?;
+        let levels = !is_momentum_sport(&model);
         let firmware = self.request(GET_FIRMWARE, &[]).await?;
         let (eq, eq_range) = self.eq().await?;
         Ok(Status {
-            has_adaptive: !is_momentum_sport(&model),
-            wind_auto: !is_momentum_sport(&model),
+            transparency_levels: levels,
+            has_adaptive: levels,
+            wind_auto: levels,
             model,
             firmware: firmware
                 .as_chunks::<2>()
@@ -362,7 +394,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
                 .join("."),
             battery: self.request(GET_BATTERY, &[]).await?,
             anc: self.anc().await?,
-            transparency: self.transparency().await?,
+            transparency: self.transparency(levels).await?,
             adaptive: self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0,
             wind: self.sub_mode(SUB_MODE_WIND).await?,
             eq,
@@ -374,12 +406,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         for feature in WATCHED_FEATURES {
             self.request(REGISTER, &[feature]).await?;
         }
+        if is_momentum_sport(&self.model().await?) {
+            self.request(REGISTER, &[FEATURE_TRANSPARENT_HEARING])
+                .await?;
+        }
         Ok(())
     }
 }
 
-/// Stores adaptive and automatic wind reduction like other models, but adaptive makes no
-/// audible difference and Sennheiser's app reportedly offers neither.
+/// Has fewer noise settings than other models. It stores and reports back transparency
+/// levels, adaptive and automatic wind reduction too, but levels and adaptive make no
+/// audible difference, and Sennheiser's app reportedly offers none of them.
 fn is_momentum_sport(model: &str) -> bool {
     model.starts_with("MSPORT")
 }
@@ -455,7 +492,10 @@ mod tests {
                 reply(GET_BATTERY, &[255, 80, 100]),
             ),
             (encode(GET_ANC, &[]), reply(GET_ANC, &[1])),
-            (encode(GET_TRANSPARENCY, &[]), reply(GET_TRANSPARENCY, &[0])),
+            (
+                encode(GET_TRANSPARENT_HEARING, &[]),
+                reply(GET_TRANSPARENT_HEARING, &[0]),
+            ),
         ];
         for _ in 0..2 {
             script.push((
@@ -477,6 +517,7 @@ mod tests {
             battery: vec![255, 80, 100],
             anc: true,
             transparency: 0,
+            transparency_levels: false,
             adaptive: false,
             has_adaptive: false,
             wind: 0,
@@ -515,12 +556,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transparency_turns_adaptive_off_and_wind_is_limited_by_model() {
+    async fn noise_settings_depend_on_the_model() {
         let modes = |wind, adaptive| {
             let pairs = [1, wind, 2, 0, 3, adaptive];
             (encode(GET_SUB_MODES, &[]), reply(GET_SUB_MODES, &pairs))
         };
+        let model = |name: &[u8]| (encode(GET_MODEL, &[]), reply(GET_MODEL, name));
         let script = vec![
+            model(b"M4AEBT Black\0"),
             modes(0, 1),
             (encode(SET_SUB_MODE, &[3, 0]), reply(SET_SUB_MODE, &[])),
             modes(0, 0),
@@ -535,7 +578,26 @@ mod tests {
         ];
         fake(script).set_transparency(40).await.unwrap();
 
-        let model = |name: &[u8]| (encode(GET_MODEL, &[]), reply(GET_MODEL, name));
+        let sport = vec![
+            model(b"MSPORT1 Graphite\0"),
+            (
+                encode(SET_TRANSPARENT_HEARING, &[1]),
+                reply(SET_TRANSPARENT_HEARING, &[]),
+            ),
+            // Applied a moment later.
+            (
+                encode(GET_TRANSPARENT_HEARING, &[]),
+                reply(GET_TRANSPARENT_HEARING, &[0]),
+            ),
+            (
+                encode(GET_TRANSPARENT_HEARING, &[]),
+                reply(GET_TRANSPARENT_HEARING, &[1]),
+            ),
+        ];
+        fake(sport).set_transparency(100).await.unwrap();
+        let sport = vec![model(b"MSPORT1 Graphite\0")];
+        assert!(fake(sport).set_transparency(40).await.is_err());
+
         assert!(
             fake(vec![model(b"MSPORT1 Graphite\0")])
                 .set_wind(2)

@@ -42,7 +42,10 @@ struct Ui {
     device: adw::PreferencesGroup,
     battery: gtk::Label,
     anc: adw::SwitchRow,
+    transparency_row: adw::ActionRow,
     transparency: gtk::Scale,
+    /// Shown instead of the slider on models without levels.
+    transparency_switch: adw::SwitchRow,
     adaptive: adw::SwitchRow,
     wind: adw::ComboRow,
     wind_labels: Cell<&'static [&'static str]>,
@@ -88,6 +91,7 @@ impl Ui {
         let (transparency_row, transparency) = slider_row("Transparency", 0.0, 100.0, 1.0);
         transparency.set_digits(0);
         transparency.set_format_value_func(|_, value| format!("{value:.0}%"));
+        let transparency_switch = adw::SwitchRow::builder().title("Transparency").build();
         let noise = adw::PreferencesGroup::builder()
             .title("Noise control")
             .build();
@@ -99,6 +103,7 @@ impl Ui {
         noise.add(&anc);
         noise.add(&adaptive);
         noise.add(&transparency_row);
+        noise.add(&transparency_switch);
         noise.add(&wind);
 
         let reset = gtk::Button::builder()
@@ -162,7 +167,9 @@ impl Ui {
             device,
             battery,
             anc,
+            transparency_row,
             transparency,
+            transparency_switch,
             adaptive,
             wind,
             wind_labels: Cell::default(),
@@ -185,6 +192,9 @@ impl Ui {
         ui.anc.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Transparency);
         ui.transparency.connect_value_changed(move |_| edit());
+        let edit = on_edit(Control::Transparency);
+        ui.transparency_switch
+            .connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Adaptive);
         ui.adaptive.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Wind);
@@ -375,7 +385,13 @@ impl Ui {
                 let result = match control {
                     Control::Anc => ui.service.set_anc(ui.anc.is_active()).await,
                     Control::Transparency => {
-                        let level = ui.transparency.value().round() as u8;
+                        let level = if ui.transparency_row.is_visible() {
+                            ui.transparency.value().round() as u8
+                        } else if ui.transparency_switch.is_active() {
+                            100
+                        } else {
+                            0
+                        };
                         ui.service.set_transparency(level).await
                     }
                     Control::Adaptive => ui.service.set_adaptive(ui.adaptive.is_active()).await,
@@ -435,6 +451,9 @@ impl Ui {
         self.battery.set_label(&s.battery_text());
         self.anc.set_active(s.anc);
         self.transparency.set_value(s.transparency.into());
+        self.transparency_row.set_visible(s.transparency_levels);
+        self.transparency_switch.set_active(s.transparency > 0);
+        self.transparency_switch.set_visible(!s.transparency_levels);
         self.adaptive.set_active(s.adaptive);
         self.adaptive.set_visible(s.has_adaptive);
         let labels = s.wind_labels();
