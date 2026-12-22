@@ -1,4 +1,4 @@
-//! Shared by the `earmark` command and service and the `earmark-app` window.
+//! Shared by the `budkeeper` command and service and the `budkeeper-app` window.
 
 pub mod daemon;
 pub mod gaia;

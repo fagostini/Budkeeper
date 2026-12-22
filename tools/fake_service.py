@@ -3,13 +3,13 @@
 
 Run on a private bus, so it can't clash with the real service:
     GTK_A11Y=none ADW_DISABLE_PORTAL=1 GTK_USE_PORTAL=0 dbus-run-session -- \\
-        sh -c 'tools/fake_service.py & sleep 1; target/debug/earmark-app'
+        sh -c 'tools/fake_service.py & sleep 1; target/debug/budkeeper-app'
 Keep the variables: GTK_A11Y=none stops a second accessibility service from
 deleting the desktop's own socket, and the others avoid waiting for portals.
 """
 from gi.repository import Gio, GLib
 
-NAME, PATH = "io.github.fagostini.Earmark.Daemon1", "/io/github/fagostini/Earmark/Daemon1"
+NAME, PATH = "io.github.fagostini.Budkeeper.Daemon1", "/io/github/fagostini/Budkeeper/Daemon1"
 DEVICES = "a(ssaybybbybad(dd))"
 XML = f"""<node><interface name="{NAME}">
 <method name="Devices"><arg direction="out" type="{DEVICES}"/></method>

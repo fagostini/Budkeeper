@@ -1,4 +1,4 @@
-//! Named EQ settings, kept per headphone model in `~/.config/earmark/presets.toml`.
+//! Named EQ settings, kept per headphone model in `~/.config/budkeeper/presets.toml`.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -30,7 +30,7 @@ impl Presets {
             .filter(|path| path.is_absolute())
             .or_else(|| Some(env::home_dir()?.join(".config")))
             .context("no home folder")?;
-        Self::load_from(config.join("earmark/presets.toml"))
+        Self::load_from(config.join("budkeeper/presets.toml"))
     }
 
     fn load_from(path: PathBuf) -> Result<Self> {
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn presets_survive_a_reload_and_damaged_files_are_kept() {
-        let dir = env::temp_dir().join(format!("earmark-test-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("budkeeper-test-{}", std::process::id()));
         let path = dir.join("presets.toml");
         let load = || Presets::load_from(path.clone());
 

@@ -1,10 +1,10 @@
-# Earmark
+# Budkeeper
 
 Control Sennheiser headphones from Linux: battery, noise cancelling,
 transparency, wind noise reduction and equalizer, without a phone.
 
-There is a window, a tray icon and a command line (`earmark --help`).
-Bind `earmark cycle` to a keyboard shortcut to switch noise modes.
+There is a window, a tray icon and a command line (`budkeeper --help`).
+Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes.
 
 ## Supported headphones
 
@@ -23,7 +23,7 @@ files. On Ubuntu 24.04 and Linux Mint 22:
     sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev
     ./install.sh
 
-This installs for the current user and starts Earmark at login. Run it again
+This installs for the current user and starts Budkeeper at login. Run it again
 to update. GNOME needs an extension to show tray icons.
 
 ## Use of AI

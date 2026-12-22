@@ -143,6 +143,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "budkeeper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bluer",
+ "clap",
+ "futures",
+ "gtk4",
+ "ksni",
+ "libadwaita",
+ "serde",
+ "tokio",
+ "toml",
+ "zbus",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -359,23 +376,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "earmark"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bluer",
- "clap",
- "futures",
- "gtk4",
- "ksni",
- "libadwaita",
- "serde",
- "tokio",
- "toml",
- "zbus",
 ]
 
 [[package]]

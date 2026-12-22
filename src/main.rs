@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, bail};
 use bluer::Session;
+use budkeeper::Link;
+use budkeeper::daemon::{self, ApiProxy};
+use budkeeper::gaia::{NoiseMode, Status};
+use budkeeper::presets::Presets;
 use clap::{Parser, Subcommand, ValueEnum};
-use earmark::Link;
-use earmark::daemon::{self, ApiProxy};
-use earmark::gaia::{NoiseMode, Status};
-use earmark::presets::Presets;
 use futures::StreamExt;
 
 /// Control Sennheiser headphones from Linux.
@@ -249,7 +249,7 @@ async fn main() -> Result<()> {
             if matches!(command, Command::Daemon) {
                 return daemon::run(&session).await;
             }
-            Headphones::Direct(Box::new(earmark::connect(&session).await?))
+            Headphones::Direct(Box::new(budkeeper::connect(&session).await?))
         }
     };
     match command {

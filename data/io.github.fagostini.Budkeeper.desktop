@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Earmark
+Name=Budkeeper
 Comment=Headphone battery, noise control and equalizer
-Exec=earmark-app
-Icon=io.github.fagostini.Earmark
+Exec=budkeeper-app
+Icon=io.github.fagostini.Budkeeper
 Categories=AudioVideo;Audio;
 Keywords=headphones;earbuds;bluetooth;ANC;Sennheiser;

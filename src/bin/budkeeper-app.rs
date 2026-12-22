@@ -6,13 +6,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use earmark::daemon::ApiProxy;
-use earmark::gaia::Status;
-use earmark::presets::Presets;
+use budkeeper::daemon::ApiProxy;
+use budkeeper::gaia::Status;
+use budkeeper::presets::Presets;
 use futures::StreamExt;
 use gtk::glib;
 
-const APP_ID: &str = "io.github.fagostini.Earmark";
+const APP_ID: &str = "io.github.fagostini.Budkeeper";
 /// Dragging a slider sends one change once it rests this long.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -144,7 +144,7 @@ impl Ui {
         layout.set_content(Some(&toasts));
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("Earmark")
+            .title("Budkeeper")
             .default_width(460)
             .default_height(860)
             .content(&layout)
@@ -413,7 +413,7 @@ impl Ui {
                 self.empty.set_title("Can't reach the service");
                 // After an update, a window left open can't talk to the new service.
                 self.empty.set_description(Some(
-                    "Close this window and open it again. If that doesn't help, run: earmark daemon",
+                    "Close this window and open it again. If that doesn't help, run: budkeeper daemon",
                 ));
                 self.stack.set_visible_child_name("empty");
                 return;

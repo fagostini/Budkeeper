@@ -16,8 +16,8 @@ use zbus::object_server::SignalEmitter;
 
 use crate::gaia::{Client, Status};
 
-pub const BUS_NAME: &str = "io.github.fagostini.Earmark.Daemon1";
-const OBJECT_PATH: &str = "/io/github/fagostini/Earmark/Daemon1";
+pub const BUS_NAME: &str = "io.github.fagostini.Budkeeper.Daemon1";
+const OBJECT_PATH: &str = "/io/github/fagostini/Budkeeper/Daemon1";
 /// Catches missed notifications and battery levels that were unknown at first.
 const REFRESH: Duration = Duration::from_secs(60);
 // ponytail: polls for headphones; switch to BlueZ connection events if 5 s feels slow.
@@ -59,10 +59,10 @@ impl Api {
 }
 
 #[zbus::interface(
-    name = "io.github.fagostini.Earmark.Daemon1",
+    name = "io.github.fagostini.Budkeeper.Daemon1",
     proxy(
-        default_service = "io.github.fagostini.Earmark.Daemon1",
-        default_path = "/io/github/fagostini/Earmark/Daemon1",
+        default_service = "io.github.fagostini.Budkeeper.Daemon1",
+        default_path = "/io/github/fagostini/Budkeeper/Daemon1",
         gen_blocking = false
     )
 )]
@@ -115,7 +115,7 @@ impl Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "earmark".into()
+        "budkeeper".into()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -123,7 +123,7 @@ impl ksni::Tray for Tray {
     }
 
     fn title(&self) -> String {
-        "Earmark".into()
+        "Budkeeper".into()
     }
 
     fn icon_name(&self) -> String {
@@ -233,7 +233,7 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Open Earmark".into(),
+                label: "Open Budkeeper".into(),
                 activate: Box::new(|_| open_window()),
                 ..Default::default()
             }
@@ -245,7 +245,7 @@ impl ksni::Tray for Tray {
 /// Starts the window, or raises it if it is open. Tokio reaps the process when it exits.
 fn open_window() {
     let result = std::env::current_exe()
-        .and_then(|exe| tokio::process::Command::new(exe.with_file_name("earmark-app")).spawn());
+        .and_then(|exe| tokio::process::Command::new(exe.with_file_name("budkeeper-app")).spawn());
     if let Err(e) = result {
         eprintln!("cannot open the window: {e}");
     }
