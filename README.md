@@ -1,12 +1,27 @@
+<div align="center">
+
+<img src="data/io.github.fagostini.Budkeeper.svg" alt="Budkeeper icon: two earbuds in an open case" width="128">
+
 # Budkeeper
 
-Control Sennheiser headphones from Linux: battery, noise cancelling,
-transparency, wind noise reduction, equalizer and touch controls, without a
-phone.
+**Control Sennheiser headphones from Linux, without a phone.**
 
-There is a window, a tray icon and a command line (`budkeeper --help`).
-Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes, or
-`budkeeper mode transparency` (or `anc`, `wind`, `off`) to pick one.
+[![Latest release](https://img.shields.io/github/v/release/fagostini/Budkeeper)](https://github.com/fagostini/Budkeeper/releases/latest)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
+<img src="data/screenshot.png" alt="Budkeeper window with battery levels, noise mode, touch controls and equalizer" width="320">
+
+</div>
+
+## Features
+
+- **Battery** levels for the left earbud, right earbud and case
+- **Noise modes:** noise cancelling, anti-wind, transparency or off
+- **Equalizer** with named presets
+- **Touch controls** on or off
+- **Three ways to use it:** a window, a tray icon and a command line
+
+What is available depends on the headphones.
 
 ## Supported headphones
 
@@ -17,6 +32,37 @@ Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes, or
 
 Settings are confirmed by reading them back from the headphones.
 
+## Install
+
+You need [Rust](https://rustup.rs), BlueZ, and the development files for
+GTK 4.14, libadwaita 1.5 and D-Bus. On Ubuntu 24.04 and Linux Mint 22:
+
+```sh
+sudo apt install git build-essential pkg-config libgtk-4-dev libadwaita-1-dev libdbus-1-dev
+git clone https://github.com/fagostini/Budkeeper.git
+cd Budkeeper
+./install.sh
+```
+
+This installs for the current user and starts Budkeeper at login. To update,
+run `git pull` and then `./install.sh` again.
+
+GNOME needs an extension to show tray icons.
+
+## Command line
+
+| Command | What it does |
+|---|---|
+| `budkeeper status` | Show battery, noise mode and equalizer |
+| `budkeeper mode transparency` | Pick a noise mode: `anc`, `wind`, `transparency` or `off` |
+| `budkeeper cycle` | Switch to the next noise mode |
+| `budkeeper touch off` | Turn touch controls on or off |
+| `budkeeper preset apply "Bass boost"` | Apply a saved equalizer preset |
+| `budkeeper watch` | Print changes as they happen |
+
+Bind `budkeeper cycle` to a keyboard shortcut to switch noise modes with one
+key. `budkeeper --help` lists every command.
+
 ## Known issues
 
 - The earbuds briefly lost their Bluetooth connection three times during
@@ -25,17 +71,6 @@ Settings are confirmed by reading them back from the headphones.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
 - Not tested yet: using Sennheiser's phone app at the same time, starting at
   login, Wayland, and desktops other than Cinnamon.
-
-## Install
-
-Needs Rust, BlueZ and the GTK 4.14, libadwaita 1.5 and D-Bus development
-files. On Ubuntu 24.04 and Linux Mint 22:
-
-    sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev
-    ./install.sh
-
-This installs for the current user and starts Budkeeper at login. Run it again
-to update. GNOME needs an extension to show tray icons.
 
 ## Use of AI
 
@@ -52,4 +87,6 @@ Protocol facts come from the public notes of
 [android-momentum-4-widget](https://github.com/Picazsoo/android-momentum-4-widget).
 No code was copied from them.
 
-Not affiliated with or endorsed by Sennheiser. Licensed under GPL-3.0-or-later.
+## License
+
+[GPL-3.0-or-later](LICENSE). Not affiliated with or endorsed by Sennheiser.
