@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use bluer::Session;
 use budkeeper::Link;
 use budkeeper::daemon::{self, ApiProxy};
-use budkeeper::gaia::{NoiseMode, Status, WIND_LABELS};
+use budkeeper::gaia::{NoiseMode, STRENGTHS, Status, WIND_LABELS};
 use budkeeper::presets::Presets;
 use clap::{Parser, Subcommand, ValueEnum};
 use futures::StreamExt;
@@ -26,6 +26,8 @@ enum Command {
         #[arg(value_parser = parse_transparency)]
         level: u8,
     },
+    /// Set how much outside sound transparency mode lets in, where supported
+    Strength { value: Strength },
     /// Turn adaptive noise cancelling on or off, where supported. On resets transparency to 0
     Adaptive { state: Switch },
     /// Set wind noise reduction
@@ -75,6 +77,13 @@ fn print(s: &Status) {
     println!("Battery           {}", s.battery_text());
     if s.has_noise_modes() {
         println!("Noise mode        {}", s.noise_mode().label());
+        if s.has_transparency_strength {
+            println!(
+                "Transparency      {} strength ({}%)",
+                STRENGTHS[s.strength_index()].0.to_lowercase(),
+                s.transparency_strength
+            );
+        }
     } else {
         println!("Noise cancelling  {}", if s.anc { "on" } else { "off" });
         println!("Transparency      {}", s.transparency);
@@ -129,6 +138,14 @@ enum Wind {
     Auto,
 }
 
+/// In the order of `STRENGTHS`.
+#[derive(Clone, Copy, ValueEnum)]
+enum Strength {
+    Low,
+    Medium,
+    High,
+}
+
 /// The headphones, reached through the service or, when it isn't running, directly.
 enum Headphones {
     Service(ApiProxy<'static>),
@@ -159,6 +176,13 @@ impl Headphones {
         match self {
             Self::Service(s) => Ok(s.set_transparency(level).await?),
             Self::Direct(link) => link.client.set_transparency(level).await,
+        }
+    }
+
+    async fn set_transparency_strength(&mut self, value: u8) -> Result<()> {
+        match self {
+            Self::Service(s) => Ok(s.set_transparency_strength(value).await?),
+            Self::Direct(link) => link.client.set_transparency_strength(value).await,
         }
     }
 
@@ -283,6 +307,10 @@ async fn main() -> Result<()> {
         Command::Status => print(&headphones.status().await?),
         Command::Anc { state } => headphones.set_anc(state == Switch::On).await?,
         Command::Transparency { level } => headphones.set_transparency(level).await?,
+        Command::Strength { value } => {
+            let (_, value) = STRENGTHS[value as usize];
+            headphones.set_transparency_strength(value).await?;
+        }
         Command::Adaptive { state } => headphones.set_adaptive(state == Switch::On).await?,
         Command::Wind { value } => headphones.set_wind(value as u8).await?,
         Command::Touch { state } => headphones.set_touch(state == Switch::On).await?,

@@ -17,6 +17,7 @@
 
 - **Battery** levels for the left earbud, right earbud and case
 - **Noise modes:** noise cancelling, anti-wind, transparency or off
+- **Transparency strength:** low, medium or high
 - **Equalizer** with named presets
 - **Touch controls** on or off
 - **Three ways to use it:** a window, a tray icon and a command line
@@ -55,6 +56,7 @@ GNOME needs an extension to show tray icons.
 |---|---|
 | `budkeeper status` | Show battery, noise mode and equalizer |
 | `budkeeper mode transparency` | Pick a noise mode: `anc`, `wind`, `transparency` or `off` |
+| `budkeeper strength low` | Set transparency strength: `low`, `medium` or `high` |
 | `budkeeper cycle` | Switch to the next noise mode |
 | `budkeeper touch off` | Turn touch controls on or off |
 | `budkeeper preset apply "Bass boost"` | Apply a saved equalizer preset |
@@ -65,9 +67,10 @@ key. `budkeeper --help` lists every command.
 
 ## Known issues
 
-- The earbuds briefly lost their Bluetooth connection three times during
-  development, while sending many test commands or updating Budkeeper. They
-  reconnected by themselves. The cause is unknown.
+- The earbuds briefly lost their Bluetooth connection a few times during
+  development, mostly while sending many test commands quickly or updating
+  Budkeeper. They reconnected by themselves. The cause is unknown.
+- The MOMENTUM Sport turns transparency off by itself while it isn't worn.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
 - Not tested yet: starting at login, Wayland, and desktops other than Cinnamon.
 

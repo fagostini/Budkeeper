@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use budkeeper::daemon::ApiProxy;
-use budkeeper::gaia::{NoiseMode, Status, WIND_LABELS};
+use budkeeper::gaia::{NoiseMode, STRENGTHS, Status, WIND_LABELS};
 use budkeeper::presets::Presets;
 use futures::StreamExt;
 use gtk::glib;
@@ -19,6 +19,7 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 #[derive(Clone, Copy)]
 enum Control {
     NoiseMode,
+    Strength,
     Anc,
     Transparency,
     Adaptive,
@@ -46,6 +47,7 @@ struct Ui {
     touch: adw::SwitchRow,
     /// Replaces the other noise controls on models where they are one choice.
     noise_mode: adw::ComboRow,
+    strength: adw::ComboRow,
     anc: adw::SwitchRow,
     transparency_row: adw::ActionRow,
     transparency: gtk::Scale,
@@ -95,6 +97,10 @@ impl Ui {
             .title("Mode")
             .model(&gtk::StringList::new(&NoiseMode::ALL.map(NoiseMode::label)))
             .build();
+        let strength = adw::ComboRow::builder()
+            .title("Transparency strength")
+            .model(&gtk::StringList::new(&STRENGTHS.map(|(label, _)| label)))
+            .build();
         let anc = adw::SwitchRow::builder().title("Noise cancelling").build();
         let (transparency_row, transparency) = slider_row("Transparency", 0.0, 100.0, 1.0);
         transparency.set_digits(0);
@@ -111,6 +117,7 @@ impl Ui {
             .model(&gtk::StringList::new(&WIND_LABELS))
             .build();
         noise.add(&noise_mode);
+        noise.add(&strength);
         noise.add(&anc);
         noise.add(&adaptive);
         noise.add(&transparency_row);
@@ -178,6 +185,7 @@ impl Ui {
             battery,
             touch,
             noise_mode,
+            strength,
             anc,
             transparency_row,
             transparency,
@@ -200,6 +208,8 @@ impl Ui {
         };
         let edit = on_edit(Control::NoiseMode);
         ui.noise_mode.connect_selected_notify(move |_| edit());
+        let edit = on_edit(Control::Strength);
+        ui.strength.connect_selected_notify(move |_| edit());
         let edit = on_edit(Control::Anc);
         ui.anc.connect_active_notify(move |_| edit());
         let edit = on_edit(Control::Transparency);
@@ -398,6 +408,10 @@ impl Ui {
                         let mode = NoiseMode::ALL[ui.noise_mode.selected() as usize];
                         ui.service.set_noise_mode(mode).await
                     }
+                    Control::Strength => {
+                        let (_, value) = STRENGTHS[ui.strength.selected() as usize];
+                        ui.service.set_transparency_strength(value).await
+                    }
                     Control::Anc => ui.service.set_anc(ui.anc.is_active()).await,
                     Control::Transparency => {
                         let level = ui.transparency.value().round() as u8;
@@ -466,6 +480,8 @@ impl Ui {
         self.noise_mode
             .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
         self.noise_mode.set_visible(s.has_noise_modes());
+        self.strength.set_selected(s.strength_index() as u32);
+        self.strength.set_visible(s.has_transparency_strength);
         self.anc.set_active(s.anc);
         self.anc.set_visible(!s.has_noise_modes());
         self.transparency.set_value(s.transparency.into());

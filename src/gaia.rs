@@ -27,6 +27,8 @@ const GET_FIRMWARE: u16 = 0x1201;
 const GET_MODEL: u16 = 0x1206;
 const SET_TOUCH_LOCK: u16 = 0x1606;
 const GET_TOUCH_LOCK: u16 = 0x1607;
+const SET_TRANSPARENCY_STRENGTH: u16 = 0x1802;
+const GET_TRANSPARENCY_STRENGTH: u16 = 0x1803;
 const SET_TRANSPARENT_HEARING: u16 = 0x1804;
 const GET_TRANSPARENT_HEARING: u16 = 0x1805;
 /// Payload of both: pairs of sub-mode and value.
@@ -104,6 +106,9 @@ pub struct Status {
     pub transparency: u8,
     /// Whether the model has levels between 0 (off) and 100 (on).
     pub transparency_levels: bool,
+    /// How much outside sound transparency mode lets in, 1 to 100. Kept while the mode is off.
+    pub transparency_strength: u8,
+    pub has_transparency_strength: bool,
     /// Adjusts noise cancelling to the surroundings. The headphones hold transparency at 0 meanwhile.
     pub adaptive: bool,
     /// Whether adaptive does anything on this model.
@@ -123,6 +128,9 @@ pub struct Status {
 
 /// Names for `Status::wind`.
 pub const WIND_LABELS: [&str; 3] = ["Off", "Max", "Auto"];
+
+/// Names and values offered for `Status::transparency_strength`.
+pub const STRENGTHS: [(&str, u8); 3] = [("Low", 1), ("Medium", 50), ("High", 100)];
 
 impl Status {
     pub fn battery_text(&self) -> String {
@@ -174,6 +182,15 @@ impl NoiseMode {
 }
 
 impl Status {
+    /// The closest of `STRENGTHS`, as another app may have set a value in between.
+    pub fn strength_index(&self) -> usize {
+        match self.transparency_strength {
+            0..=25 => 0,
+            26..=75 => 1,
+            _ => 2,
+        }
+    }
+
     /// Whether the noise settings are one choice. Other models can combine them,
     /// and have transparency levels.
     pub fn has_noise_modes(&self) -> bool {
@@ -355,6 +372,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     pub async fn update_noise(&mut self, status: &mut Status) -> Result<()> {
         status.anc = self.anc().await?;
         status.transparency = self.transparency(status.transparency_levels).await?;
+        if status.has_transparency_strength {
+            status.transparency_strength = self.get_byte(GET_TRANSPARENCY_STRENGTH, &[]).await?;
+        }
         status.adaptive = self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0;
         status.wind = self.sub_mode(SUB_MODE_WIND).await?;
         Ok(())
@@ -378,6 +398,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         if levels && level > 0 && self.sub_mode(SUB_MODE_ADAPTIVE).await? != 0 {
             self.set_adaptive(false).await?;
         }
+        // On the Momentum Sport the strength is only audible with noise cancelling on
+        // underneath. Turn it on first, as that turns transparency off.
+        if !levels && level > 0 && !self.anc().await? {
+            self.set_anc(true).await?;
+        }
         if levels {
             self.request(SET_TRANSPARENCY, &[level]).await?;
         } else {
@@ -390,6 +415,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
             (GET_TRANSPARENT_HEARING, (level > 0).into())
         };
         self.wait_until_applied(get, want).await
+    }
+
+    /// For models with `Status::has_transparency_strength`. Doesn't turn transparency on.
+    pub async fn set_transparency_strength(&mut self, value: u8) -> Result<()> {
+        ensure!(
+            (1..=100).contains(&value),
+            "transparency strength must be 1 to 100"
+        );
+        ensure!(
+            is_momentum_sport(&self.model().await?),
+            "these headphones don't have a separate transparency strength"
+        );
+        self.request(SET_TRANSPARENCY_STRENGTH, &[value]).await?;
+        self.wait_until_applied(GET_TRANSPARENCY_STRENGTH, value)
+            .await?;
+        // Another app may have turned transparency on without noise cancelling.
+        if self.transparency(false).await? > 0 && !self.anc().await? {
+            self.set_transparency(100).await?;
+        }
+        Ok(())
     }
 
     /// Touch controls on the headphones. The setting itself is a lock, so it is inverted.
@@ -475,9 +520,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         let firmware = self.request(GET_FIRMWARE, &[]).await?;
         // Models without the setting reject this. If the connection broke, the next request fails.
         let touch_lock = self.get_byte(GET_TOUCH_LOCK, &[]).await.ok();
+        let strength = if levels {
+            None
+        } else {
+            self.get_byte(GET_TRANSPARENCY_STRENGTH, &[]).await.ok()
+        };
         let (eq, eq_range) = self.eq().await?;
         Ok(Status {
             transparency_levels: levels,
+            transparency_strength: strength.unwrap_or(0),
+            has_transparency_strength: strength.is_some(),
             has_adaptive: levels,
             wind_auto: levels,
             touch: touch_lock == Some(0),
@@ -613,6 +665,13 @@ mod tests {
             0,
             (encode(GET_TOUCH_LOCK, &[]), reply(GET_TOUCH_LOCK, &[1])),
         );
+        eq.insert(
+            1,
+            (
+                encode(GET_TRANSPARENCY_STRENGTH, &[]),
+                reply(GET_TRANSPARENCY_STRENGTH, &[100]),
+            ),
+        );
         script.splice(2..2, eq);
         let expected = Status {
             model: "MSPORT1 Graphite".into(),
@@ -621,6 +680,8 @@ mod tests {
             anc: true,
             transparency: 0,
             transparency_levels: false,
+            transparency_strength: 100,
+            has_transparency_strength: true,
             adaptive: false,
             has_adaptive: false,
             wind: 0,
@@ -640,6 +701,14 @@ mod tests {
             ..expected.clone()
         };
         assert_eq!(headphones.battery_text(), "42%");
+
+        for (i, (_, value)) in STRENGTHS.iter().enumerate() {
+            let status = Status {
+                transparency_strength: *value,
+                ..expected.clone()
+            };
+            assert_eq!(status.strength_index(), i);
+        }
 
         use NoiseMode::*;
         for (anc, wind, transparency, mode, next) in [
@@ -701,6 +770,7 @@ mod tests {
 
         let sport = vec![
             model(b"MSPORT1 Graphite\0"),
+            (encode(GET_ANC, &[]), reply(GET_ANC, &[1])),
             (
                 encode(SET_TRANSPARENT_HEARING, &[1]),
                 reply(SET_TRANSPARENT_HEARING, &[]),
@@ -718,6 +788,11 @@ mod tests {
         fake(sport).set_transparency(100).await.unwrap();
         let sport = vec![model(b"MSPORT1 Graphite\0")];
         assert!(fake(sport).set_transparency(40).await.is_err());
+        let other = fake(vec![model(b"M4AEBT Black\0")])
+            .set_transparency_strength(50)
+            .await;
+        assert!(other.is_err());
+        assert!(fake(vec![]).set_transparency_strength(0).await.is_err());
 
         assert!(
             fake(vec![model(b"MSPORT1 Graphite\0")])
@@ -740,7 +815,7 @@ mod tests {
     fn simulated(model: &'static [u8]) -> Client<DuplexStream> {
         let (ours, mut theirs) = duplex(1024);
         tokio::spawn(async move {
-            let (mut anc, mut wind, mut hearing, mut level) = (0, 0, 0, 0);
+            let (mut anc, mut wind, mut hearing, mut level, mut strength) = (0, 0, 0, 0, 100);
             let mut buf = Vec::new();
             while theirs.read_buf(&mut buf).await.unwrap() > 0 {
                 while let Some(f) = decode(&mut buf) {
@@ -750,6 +825,7 @@ mod tests {
                         (GET_SUB_MODES, _) => vec![1, wind, 2, 0, 3, 0],
                         (GET_TRANSPARENT_HEARING, _) => vec![hearing],
                         (GET_TRANSPARENCY, _) => vec![level],
+                        (GET_TRANSPARENCY_STRENGTH, _) => vec![strength],
                         (SET_ANC, [on]) => {
                             anc = *on;
                             if anc == 1 {
@@ -763,6 +839,10 @@ mod tests {
                         }
                         (SET_TRANSPARENT_HEARING, [on]) => {
                             hearing = *on;
+                            vec![]
+                        }
+                        (SET_TRANSPARENCY_STRENGTH, [value]) => {
+                            strength = *value;
                             vec![]
                         }
                         (SET_TRANSPARENCY, [value]) => {
@@ -787,6 +867,8 @@ mod tests {
             anc: false,
             transparency: 0,
             transparency_levels: false,
+            transparency_strength: 0,
+            has_transparency_strength: false,
             adaptive: false,
             has_adaptive: false,
             wind: 0,
@@ -819,6 +901,22 @@ mod tests {
                 assert_eq!(status.noise_mode(), mode);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn transparency_strength_is_audible_but_does_not_start_transparency() {
+        let mut sport = simulated(b"MSPORT1 Graphite\0");
+        sport.set_transparency_strength(1).await.unwrap();
+        assert!(!sport.anc().await.unwrap());
+        assert_eq!(sport.transparency(false).await.unwrap(), 0);
+        // As another app may leave it: transparency without noise cancelling.
+        sport.request(SET_TRANSPARENT_HEARING, &[1]).await.unwrap();
+        sport.set_transparency_strength(50).await.unwrap();
+        assert!(sport.anc().await.unwrap());
+        assert_eq!(sport.transparency(false).await.unwrap(), 100);
+        sport.set_noise_mode(NoiseMode::Off).await.unwrap();
+        sport.set_transparency(100).await.unwrap();
+        assert!(sport.anc().await.unwrap());
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@ use tokio::time::{sleep, timeout};
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
 
-use crate::gaia::{Client, NoiseMode, Status, WIND_LABELS};
+use crate::gaia::{Client, NoiseMode, STRENGTHS, Status, WIND_LABELS};
 
 pub const BUS_NAME: &str = "io.github.fagostini.Budkeeper.Daemon1";
 const OBJECT_PATH: &str = "/io/github/fagostini/Budkeeper/Daemon1";
@@ -28,6 +28,7 @@ const TRANSPARENCY_STEPS: [u8; 5] = [0, 25, 50, 75, 100];
 enum Change {
     Anc(bool),
     Transparency(u8),
+    TransparencyStrength(u8),
     Adaptive(bool),
     Wind(u8),
     NoiseMode(NoiseMode),
@@ -80,6 +81,11 @@ impl Api {
 
     async fn set_transparency(&self, level: u8) -> fdo::Result<()> {
         self.send(Change::Transparency(level)).await
+    }
+
+    /// 1 to 100, for models that have it. Doesn't turn transparency on.
+    async fn set_transparency_strength(&self, value: u8) -> fdo::Result<()> {
+        self.send(Change::TransparencyStrength(value)).await
     }
 
     async fn set_adaptive(&self, on: bool) -> fdo::Result<()> {
@@ -196,6 +202,15 @@ impl ksni::Tray for Tray {
             select: Box::new(|tray: &mut Self, i| tray.send(Change::Wind(i as u8))),
             options: radio_items(&WIND_LABELS),
         };
+        let strength = RadioGroup {
+            selected: s.strength_index(),
+            select: Box::new(|tray: &mut Self, i| {
+                if let Some((_, value)) = STRENGTHS.get(i) {
+                    tray.send(Change::TransparencyStrength(*value));
+                }
+            }),
+            options: radio_items(&STRENGTHS.map(|(label, _)| label)),
+        };
         let mode = s.noise_mode();
         let modes = RadioGroup {
             selected: NoiseMode::ALL
@@ -247,6 +262,13 @@ impl ksni::Tray for Tray {
                 label: format!("Transparency ({}%)", s.transparency),
                 visible: s.transparency_levels,
                 submenu: vec![levels.into()],
+                ..Default::default()
+            }
+            .into(),
+            SubMenu {
+                label: "Transparency strength".into(),
+                visible: s.has_transparency_strength,
+                submenu: vec![strength.into()],
                 ..Default::default()
             }
             .into(),
@@ -313,6 +335,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 let result = match &change {
                     Change::Anc(on) => client.set_anc(*on).await,
                     Change::Transparency(level) => client.set_transparency(*level).await,
+                    Change::TransparencyStrength(value) => {
+                        client.set_transparency_strength(*value).await
+                    }
                     Change::Adaptive(on) => client.set_adaptive(*on).await,
                     Change::Wind(value) => client.set_wind(*value).await,
                     Change::NoiseMode(mode) => client.set_noise_mode(*mode).await,
@@ -331,10 +356,6 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                             status.transparency =
                                 client.transparency(status.transparency_levels).await?;
                         }
-                        Change::Transparency(level) => {
-                            status.transparency = level;
-                            status.adaptive &= level == 0;
-                        }
                         Change::Adaptive(on) => {
                             status.adaptive = on;
                             if on {
@@ -342,7 +363,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         }
                         Change::Wind(value) => status.wind = value,
-                        Change::NoiseMode(_) => client.update_noise(&mut status).await?,
+                        // These can change several noise settings at once.
+                        Change::Transparency(_)
+                        | Change::TransparencyStrength(_)
+                        | Change::NoiseMode(_) => client.update_noise(&mut status).await?,
                         Change::Touch(on) => status.touch = on,
                         Change::Eq(gains) => status.eq = gains,
                     }
