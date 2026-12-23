@@ -69,8 +69,7 @@ key. `budkeeper --help` lists every command.
   development, while sending many test commands or updating Budkeeper. They
   reconnected by themselves. The cause is unknown.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
-- Not tested yet: using Sennheiser's phone app at the same time, starting at
-  login, Wayland, and desktops other than Cinnamon.
+- Not tested yet: starting at login, Wayland, and desktops other than Cinnamon.
 
 ## Use of AI
 
