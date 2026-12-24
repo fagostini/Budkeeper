@@ -72,7 +72,7 @@ key. `budkeeper --help` lists every command.
   Budkeeper. They reconnected by themselves. The cause is unknown.
 - The MOMENTUM Sport turns transparency off by itself while it isn't worn.
 - Version 0.1.0 only: transparency has no effect on the MOMENTUM Sport.
-- Not tested yet: starting at login, Wayland, and desktops other than Cinnamon.
+- Not tested yet: Wayland, and desktops other than Cinnamon.
 
 ## Use of AI
 

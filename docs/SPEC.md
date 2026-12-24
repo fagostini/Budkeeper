@@ -186,7 +186,7 @@ The modalias can be missing: BlueZ 5.72 reports none for the Momentum Sport. For
 | # | Milestone | Exit criteria |
 |---|---|---|
 | M1 | Core + Sennheiser plugin (Momentum Sport) | Battery, ANC, transparency level and EQ from a CLI on real earbuds; supported commands recorded as fixtures. **Done Dec 2026** |
-| M2 | Daemon + D-Bus + tray | Tray shows battery; mode change from the tray works. **Done Dec 2026** (Cinnamon) |
+| M2 | Daemon + D-Bus + tray | Tray shows battery; mode change from the tray works. **Done Dec 2026** (Cinnamon). Starts at login on Cinnamon (confirmed after a restart, 24 Dec 2026). |
 | M3 | GTK app (capability-driven UI) | Same UI works for the Momentum Sport and a simulated second device, with no brand-specific widgets. **Done Dec 2026** |
 | M4 | Sony plugin (XM4/XM5) | Battery, ANC/ambient, EQ presets |
 | M5 | Galaxy Buds plugin | Buds 2 / Buds2 Pro / Buds3 Pro: battery, ANC, EQ, touch lock |
